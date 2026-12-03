@@ -1,0 +1,4 @@
+path ~/.config
+  tracked by hyprland (~/.config/hypr): Wayland compositor
+  tracked by kitty (~/.config/kitty): Terminal emulator
+  generated in kitty (~/.config/kitty/theme.conf): Terminal emulator

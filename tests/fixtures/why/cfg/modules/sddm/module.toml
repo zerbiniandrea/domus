@@ -1,0 +1,11 @@
+why = "Login manager"
+packages = ["sddm"]
+
+[units]
+system = ["sddm.service"]
+
+[steps]
+system = """
+systemctl set-default graphical.target
+true
+"""

@@ -1,0 +1,2 @@
+why = "Previous terminal, kept for reference"
+packages = ["alacritty", "git"]

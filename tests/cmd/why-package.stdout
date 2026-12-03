@@ -1,0 +1,4 @@
+package git (pacman)
+  alacritty Previous terminal, kept for reference (disabled)
+  base      Base system
+  kitty     Terminal emulator

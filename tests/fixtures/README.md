@@ -22,5 +22,9 @@ Fixtures:
 
 - `standard/` — module `kitty` tracks `~/.config/kitty`, module `base` tracks
   `/etc/hostname`; repo copies of both, nothing on the target yet.
+- `why/` — config only (for `domus why`): modules `base`, `sddm`, `alacritty`
+  (disabled in `domus.toml`), `desktop/kitty` and `desktop/hyprland`, with shared
+  packages (`git`, `kitty`), `requires`, `after`, units and steps. Never planned or
+  applied: it declares packages.
 
 Only `cfg/` is ever passed to domus, so this README is never seen by module discovery.

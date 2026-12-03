@@ -1,0 +1,12 @@
+module hyprland: Wayland compositor
+  folder       modules/desktop/hyprland
+  status       enabled
+  requires     kitty
+  after        sddm
+  packages     hyprland, kitty, hyprshot (aur)
+  tracks       ~/.config/hypr
+  units        hypridle.service (user)
+  steps        session: script session.sh
+
+package hyprland (pacman)
+  hyprland Wayland compositor

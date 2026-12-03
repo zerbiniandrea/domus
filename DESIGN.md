@@ -244,8 +244,24 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
     `--dry-run` (`-n`) prints the same with `would …` and writes nothing. Exit 0, or 1
     on error (skips and conflicts are not errors).
 
+- `domus why <name>` — read-only, from the config alone (no system queries, no state).
+  Prints every section `<name>` matches, separated by a blank line:
+  - a module: `module <name>: <why>`, then (empty lines omitted) `folder` (relative to the
+    config), `status` (enabled / disabled), `requires`, `after` (disabled targets
+    marked), `required by` and `runs before` (enabled modules that `require` it or list
+    it in `after`), `packages` (source shown unless pacman), `tracks`, `generated`,
+    `units`, `steps` (first line of an inline command, or `script <path>`);
+  - a package (per source): `package <name> (<source>)` and each module declaring it
+    with its `why`, disabled ones marked `(disabled)`;
+  - when `<name>` looks like a path (starts with `~` or `.`, or contains `/`; resolved as
+    for `fetch`): `path <path>` and each module with a `track` (or `generated`) entry
+    equal to it, above it or below it.
+
+  A module and a package may share a name (`kitty`): both sections are shown. Nothing
+  matched → error, exit 1; otherwise exit 0. Colors as for the other commands.
+
 ## Out of scope for milestone 1
-Disable/undo, generated meta-packages, line edits, `why`, secrets, handlers,
+Disable/undo, generated meta-packages, line edits, secrets, handlers,
 packaging/releases.
 
 ## Code map
@@ -259,5 +275,5 @@ packaging/releases.
 | `src/backend/` | Package backends, unit backend, step runner — real impls + fakes. |
 | `src/plan.rs` | Build the plan (pure data: `Plan`, per-phase items, `Summary`). |
 | `src/apply.rs` | Execute a plan, record and save the state. |
-| `src/cli/` | clap CLI, wiring, exit codes (`mod.rs`), rendering (`render.rs`), `fetch` (`fetch.rs`), `adopt` (`adopt.rs`). |
+| `src/cli/` | clap CLI, wiring, exit codes (`mod.rs`), rendering (`render.rs`), `fetch` (`fetch.rs`), `adopt` (`adopt.rs`), `why` (`why.rs`). |
 | `src/main.rs` | Entry point, calls `cli::main`. |
