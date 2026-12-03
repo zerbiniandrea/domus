@@ -61,24 +61,24 @@ for name, c in SCHEMES.items():
     fs = 72; base = 100
     wpaths, wend, bb = word(fs, 0, base, c["ink"], c["br"])
     bh = bb[3] - bb[1]; cy = (bb[1] + bb[3]) / 2
-    k = bh * 1.05 / (ICON_BOX[3] - ICON_BOX[1])          # icon scale
+    k = bh / (ICON_BOX[3] - ICON_BOX[1])          # icon scale: visible height = bracket height
     iw = (ICON_BOX[2] - ICON_BOX[0]) * k; gap = fs * 0.22
     tx = -ICON_BOX[0] * k; ty = cy - (ICON_BOX[1] + ICON_BOX[3]) / 2 * k
     wx = iw + gap - bb[0]
     pad = 8
     top = min(ty + ICON_BOX[1]*k, bb[1]) - pad; bottom = max(ty + ICON_BOX[3]*k, bb[3]) + pad
     W = iw + gap + (wend - bb[0]) + 2*pad; H = bottom - top
-    body = (f'<g transform="translate({r2(pad+tx)},{r2(ty-top)}) scale({r2(k)})">{icon(c["struct"],c["ground"])}</g>'
+    body = (f'<g transform="translate({r2(pad+tx)},{r2(ty-top)}) scale({round(k, 5)})">{icon(c["struct"],c["ground"])}</g>'
             f'<g transform="translate({r2(pad+wx)},{r2(-top)})">{wpaths}</g>')
     open(f"{OUT}/logo-{name}.svg","w").write(svg(r2(W),r2(H),body,"domus"))
     open(f"{OUT}/wordmark-{name}.svg","w").write(svg(r2(wend-bb[0]+2*pad),r2(bb[3]-bb[1]+2*pad),f'<g transform="translate({r2(pad-bb[0])},{r2(pad-bb[1])})">{wpaths}</g>',"domus"))
 # social preview 1280x640 on dark
 c = SCHEMES["dark"]; fs = 150
 wpaths, wend, bb = word(fs, 0, 0, c["ink"], c["br"])
-bh = bb[3]-bb[1]; k = bh*1.05/(ICON_BOX[3]-ICON_BOX[1]); iw=(ICON_BOX[2]-ICON_BOX[0])*k; gap=fs*0.22
+bh = bb[3]-bb[1]; k = bh/(ICON_BOX[3]-ICON_BOX[1]); iw=(ICON_BOX[2]-ICON_BOX[0])*k; gap=fs*0.22
 total = iw + gap + (wend - bb[0]); x0 = (1280-total)/2; cy = 320
 ty = cy - (ICON_BOX[1]+ICON_BOX[3])/2*k
-body = (f'<g transform="translate({r2(x0-ICON_BOX[0]*k)},{r2(ty)}) scale({r2(k)})">{icon(c["struct"],c["ground"])}</g>'
+body = (f'<g transform="translate({r2(x0-ICON_BOX[0]*k)},{r2(ty)}) scale({round(k, 5)})">{icon(c["struct"],c["ground"])}</g>'
         f'<g transform="translate({r2(x0+iw+gap-bb[0])},{r2(cy-(bb[1]+bb[3])/2)})">{wpaths}</g>')
 open(f"{OUT}/social-preview.svg","w").write(svg(1280,640,body,"domus","#0D1117"))
 print("ok")
