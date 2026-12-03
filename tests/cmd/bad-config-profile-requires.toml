@@ -1,0 +1,6 @@
+# The old profile key `requires` gets an explanation, not a bare "unknown field".
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

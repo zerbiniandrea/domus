@@ -1,0 +1,10 @@
+module sddm: Login manager
+  folder       modules/sddm
+  status       enabled
+  runs before  hyprland
+  packages     sddm
+  units        sddm.service (system)
+  steps        system: systemctl set-default graphical.target …
+
+package sddm (pacman)
+  sddm Login manager

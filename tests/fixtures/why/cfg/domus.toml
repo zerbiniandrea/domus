@@ -1,0 +1,2 @@
+# Every module under modules/ is enabled, except:
+disabled = ["alacritty"]

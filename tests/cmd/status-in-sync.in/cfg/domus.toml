@@ -1,1 +1,1 @@
-requires = ["base"]
+# Every module under modules/ is enabled.

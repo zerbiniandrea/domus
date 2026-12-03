@@ -1,0 +1,7 @@
+# `domus why ~/.config/kitty/kitty.conf` on the why fixture (path).
+args = "--root root why ~/.config/kitty/kitty.conf"
+status.code = 0
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.base = "../fixtures/why"
+fs.sandbox = true

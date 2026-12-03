@@ -1,0 +1,13 @@
+why = "Wayland compositor"
+requires = ["kitty"]
+after = ["sddm"]
+packages = ["hyprland", "kitty", { name = "hyprshot", from = "aur" }]
+
+[files]
+track = ["~/.config/hypr"]
+
+[units]
+user = ["hypridle.service"]
+
+[steps]
+session = { script = "session.sh" }

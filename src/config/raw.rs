@@ -14,7 +14,7 @@ use crate::model::Source;
 #[serde(deny_unknown_fields)]
 pub(super) struct RawProfile {
     #[serde(default)]
-    pub(super) requires: Vec<String>,
+    pub(super) disabled: Vec<String>,
 }
 
 /// `module.toml`.

@@ -1,0 +1,8 @@
+why = "Base system"
+packages = ["git", "base-devel"]
+
+[files]
+track = ["/etc/hostname"]
+
+[steps]
+prepare = "echo enable multilib"

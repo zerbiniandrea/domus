@@ -1,0 +1,7 @@
+# `domus why hyprland` on the why fixture (module).
+args = "--root root why hyprland"
+status.code = 0
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.base = "../fixtures/why"
+fs.sandbox = true

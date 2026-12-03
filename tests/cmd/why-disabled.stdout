@@ -1,0 +1,7 @@
+module alacritty: Previous terminal, kept for reference
+  folder       modules/alacritty
+  status       disabled (domus.toml)
+  packages     alacritty, git
+
+package alacritty (pacman)
+  alacritty Previous terminal, kept for reference (disabled)

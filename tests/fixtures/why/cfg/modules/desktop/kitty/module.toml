@@ -1,0 +1,7 @@
+why = "Terminal emulator"
+requires = ["base"]
+packages = ["kitty", "git"]
+
+[files]
+track = ["~/.config/kitty"]
+generated = ["~/.config/kitty/theme.conf"]

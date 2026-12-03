@@ -6,6 +6,7 @@
 pub mod adopt;
 pub mod fetch;
 pub mod render;
+pub mod why;
 
 use std::ffi::OsString;
 use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
@@ -90,6 +91,11 @@ pub enum Command {
         #[arg(short = 'n', long)]
         dry_run: bool,
     },
+    /// Explain a module, a package or a tracked path from the config
+    Why {
+        /// A module name, a package name, or a path (~/…, absolute, or relative)
+        name: String,
+    },
 }
 
 /// What a successful command reports through its exit code.
@@ -173,6 +179,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
         Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
+        Command::Why { name } => cmd_why(&ws, name, opts(false)),
     }
 }
 
@@ -356,5 +363,11 @@ fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool) -> Result<Outcome
     if adopted == 0 {
         println!("Nothing to adopt.");
     }
+    Ok(Outcome::Clean)
+}
+
+fn cmd_why(ws: &Workspace, name: &str, opts: RenderOptions) -> Result<Outcome> {
+    let cwd = std::env::current_dir().context("cannot get the current directory")?;
+    print!("{}", why::why(&ws.config, &ws.target, &cwd, name, opts)?);
     Ok(Outcome::Clean)
 }

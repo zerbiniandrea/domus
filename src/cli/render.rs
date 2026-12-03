@@ -18,7 +18,7 @@ pub struct RenderOptions {
 }
 
 #[derive(Clone, Copy)]
-enum Paint {
+pub(super) enum Paint {
     Bold,
     Green,
     Red,
@@ -40,20 +40,20 @@ impl Paint {
     }
 }
 
-struct Out {
-    opts: RenderOptions,
-    buf: String,
+pub(super) struct Out {
+    pub(super) opts: RenderOptions,
+    pub(super) buf: String,
 }
 
 impl Out {
-    fn new(opts: RenderOptions) -> Self {
+    pub(super) fn new(opts: RenderOptions) -> Self {
         Self {
             opts,
             buf: String::new(),
         }
     }
 
-    fn paint(&self, paint: Paint, text: &str) -> String {
+    pub(super) fn paint(&self, paint: Paint, text: &str) -> String {
         if self.opts.color {
             format!("\x1b[{}m{text}\x1b[0m", paint.code())
         } else {
@@ -61,12 +61,12 @@ impl Out {
         }
     }
 
-    fn line(&mut self, text: &str) {
+    pub(super) fn line(&mut self, text: &str) {
         self.buf.push_str(text);
         self.buf.push('\n');
     }
 
-    fn header(&mut self, title: &str) {
+    pub(super) fn header(&mut self, title: &str) {
         let title = self.paint(Paint::Bold, title);
         self.line(&title);
     }

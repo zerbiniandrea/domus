@@ -1,0 +1,12 @@
+module kitty: Terminal emulator
+  folder       modules/desktop/kitty
+  status       enabled
+  requires     base
+  required by  hyprland
+  packages     kitty, git
+  tracks       ~/.config/kitty
+  generated    ~/.config/kitty/theme.conf
+
+package kitty (pacman)
+  hyprland Wayland compositor
+  kitty    Terminal emulator

@@ -139,10 +139,11 @@ pub struct Module {
     pub steps: BTreeMap<Phase, Step>,
 }
 
-/// The machine profile (`domus.toml`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The machine profile (`domus.toml`). Every module is enabled except those listed here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
-    pub requires: Vec<ModuleName>,
+    /// Modules turned off on this machine; each names an existing module.
+    pub disabled: Vec<ModuleName>,
 }
 
 /// Everything loaded from a config directory.
@@ -152,6 +153,13 @@ pub struct Config {
     pub dir: PathBuf,
     pub profile: Profile,
     pub modules: BTreeMap<ModuleName, Module>,
+}
+
+impl Config {
+    /// Whether `name` is listed in the profile's `disabled`.
+    pub fn is_disabled(&self, name: &ModuleName) -> bool {
+        self.profile.disabled.contains(name)
+    }
 }
 
 /// Where domus operates: `/` normally, a temp dir in tests, `/mnt` from an install ISO.

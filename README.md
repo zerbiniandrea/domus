@@ -33,10 +33,11 @@ cargo install --path .
         └── module.toml
 ```
 
-`domus.toml` (the machine profile):
+Every module under `modules/` is enabled. `domus.toml` (the machine profile) only lists
+the exceptions, and may be empty:
 
 ```toml
-requires = ["kitty", "earlyoom"]
+disabled = ["niri"]   # optional
 ```
 
 `modules/kitty/module.toml`:
@@ -59,6 +60,13 @@ packages = ["earlyoom"]
 system = ["earlyoom.service"]
 ```
 
+Modules are self-contained: list every package a module needs, even if another module
+lists it too (a package shared by several modules is installed once). Use
+`requires = ["other"]` only when a module needs another module's files, steps or setup: it
+does not enable anything, it means "`other` must be enabled, and runs first". `after`
+orders without requiring. Folders under `modules/` only organise (`modules/desktop/kitty/`
+is module `kitty`).
+
 ## Commands
 
 ```sh
@@ -70,6 +78,8 @@ domus fetch           # copy files edited live back into the repo
 domus fetch ~/.config/kitty
 domus adopt -n        # which stow symlinks would be replaced by real files
 domus adopt           # … replace them
+domus why kitty       # module kitty, and every module declaring package kitty
+domus why ~/.config/kitty/kitty.conf   # which module tracks it
 ```
 
 Global flags: `--config <dir>` (or `DOMUS_CONFIG`, default `~/dotfiles`), `--root <dir>`
