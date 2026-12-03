@@ -376,6 +376,106 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   A module and a package may share a name (`kitty`): both sections are shown. Nothing
   matched → error, exit 1; otherwise exit 0. Colors as for the other commands.
 
+## Platforms (planned)
+
+Not implemented yet: today domus runs on Arch only and every source, scope and key below
+that is not described above is rejected. This section is the agreed design; it moves into
+the sections above as it lands. Goal: one repo serves several machines (an Arch desktop, an
+Ubuntu laptop, a Mac) with the fewest new concepts, and a single-machine module looks
+exactly as it does today.
+
+**Platforms** are a fixed list: `arch`, `debian`, `fedora`, `opensuse`, `macos`. The
+current one is detected, never configured: on Linux from `<root>/etc/os-release` (`ID`,
+then each word of `ID_LIKE`: `arch`/`archlinux` → arch, `debian`/`ubuntu` → debian,
+`fedora` → fedora, `opensuse*`/`suse` → opensuse), on macOS from the OS itself. A
+derivative counts as its family (EndeavourOS, CachyOS → arch; Ubuntu, Mint → debian).
+Nothing matched → ``unsupported platform (os-release ID=artix, ID_LIKE=arch): domus
+supports arch, debian, fedora, opensuse, macos``. Artix is rejected on purpose (no
+systemd). On macOS a non-`/` root is an error.
+
+**Where things apply.** Each package source and unit scope exists on some platforms only:
+
+| Key | Platforms |
+|---|---|
+| `packages.pacman`, `packages.aur` | arch |
+| `packages.apt` | debian |
+| `packages.dnf` | fedora |
+| `packages.zypper` | opensuse |
+| `packages.brew`, `packages.cask` | macos |
+| `packages.flatpak` | arch, debian, fedora, opensuse |
+| `units.system`, `units.user` (systemd) | arch, debian, fedora, opensuse |
+| `units.daemon`, `units.agent` (launchd) | macos |
+
+Top-level keys apply wherever they can: a source or scope on the platforms that have it,
+files and steps everywhere. Same rule for the `units/` folder, which may also hold
+`agent/` (↔ `~/Library/LaunchAgents/<rel>`) and `daemon/` (↔
+`/Library/LaunchDaemons/<rel>`); each folder is tracked only on platforms with its scope.
+
+**module.toml** gains two keys:
+
+```toml
+platforms = ["arch", "debian", "macos"]   # optional: the module is skipped elsewhere
+
+[packages]
+pacman = ["kitty"]
+cask = ["kitty"]
+
+[platform.debian]                          # added to the top level on debian only
+packages.flatpak = ["net.kovidgoyal.kitty"]
+steps.system = { script = "debian.sh" }
+```
+
+- `[platform.<name>]` holds the same keys as the top level, minus `description`,
+  `disabled` and `platforms`: `packages.*`, `files.track`, `files.generated`, `units.*`,
+  `steps.*`, `requires`, `after`. Convention (shown in the docs): one `[platform.<name>]`
+  header per platform with dotted keys under it; TOML forbids defining a table twice, and
+  the parse error says so (`duplicate key` gets a hint naming the convention).
+- **Effective module** on platform P = top level + `platform.P`. Lists are joined, top
+  level first. Nothing can be removed per platform: what does not apply everywhere does
+  not go in the top level.
+- **Steps:** a phase is set at most once across the top level and the platform block:
+  ``modules/kitty/module.toml: steps.system is set at the top level and in
+  platform.debian: keep one (a shared script can branch on $DOMUS_PLATFORM)``. Steps get
+  `DOMUS_PLATFORM` (the detected name).
+- **`platforms`:** a module is applied only where its list includes the current
+  platform; elsewhere it is skipped like a disabled module (no packages, files, units,
+  steps; not in the overlap check of that platform). Unset = every platform. The list
+  must be non-empty, without unknown or repeated names.
+
+**Validation runs for every platform on every machine**, so a mistake in the macOS block
+fails on Arch and in CI. For each platform P that a module targets (its `platforms`, or
+all), on its effective module for P:
+
+- the existing per-module checks: duplicate packages, the same name under two sources,
+  paths, units, `units/` contents;
+- a `[platform.P]` block for a P outside `platforms` → error (dead block); a source or
+  scope in `[platform.P]` that P does not have → ``…: `platform.macos.packages.flatpak`:
+  macos has no flatpak (sources there: brew, cask)``; a top-level source or scope that
+  none of the module's `platforms` has → error (it would never apply);
+- `requires` must name a module that also runs on P: ``module `waybar` requires
+  `hyprland`, which does not run on macos (platforms = ["arch"])``;
+- the file-overlap check runs per platform, among enabled modules running on P, so two
+  modules may track the same path on different platforms.
+
+Errors name the full key (`platform.debian.steps.system`). The `aur_helper` requirement
+and the package phase only look at the current platform.
+
+**Output.** `plan`, `status`, `apply`, `fetch` and `adopt` work on the current platform
+only and look as they do today; `plan` adds one dim line before the summary when modules
+are skipped for the platform (`other platforms: hyprland, sddm`), next to the `disabled:`
+line. `why` reads the config only, so it shows every platform: a module section lists
+`platforms` and tags items from a block with it (`packages: kitty (flatpak) [debian]`);
+a package or unit section marks the declaring module's platform the same way.
+
+**Packages phase.** The order becomes: the platform's own manager (pacman, apt, dnf,
+zypper, brew/cask) → AUR helper bootstrap → AUR → flatpak. Each new backend's commands
+and its `--root` behaviour are specified in "Packages" when it is added.
+
+Deliberately left out, for simplicity: a `native` source mapping to the platform's
+manager, per-platform path remapping (`~/Library/...` vs `~/.config/...`: track both, or
+split the module), distro-specific blocks (`[platform.ubuntu]`), conditions on the init
+system, and a repo-level list of platforms.
+
 ## Not done yet
 Undoing a module (removing its packages, files or units when it is disabled or deleted),
 generated meta-packages, line edits, secrets, handlers, packaging/releases.
