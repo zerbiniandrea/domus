@@ -68,6 +68,8 @@ domus apply           # show the plan, confirm, execute
 domus status          # tracked files that are out of sync (exit 0/2)
 domus fetch           # copy files edited live back into the repo
 domus fetch ~/.config/kitty
+domus adopt -n        # which stow symlinks would be replaced by real files
+domus adopt           # … replace them
 ```
 
 Global flags: `--config <dir>` (or `DOMUS_CONFIG`, default `~/dotfiles`), `--root <dir>`
@@ -76,5 +78,28 @@ more logs; repeat for more).
 
 Typical loop: edit a file in place, `domus status` shows it as live-changed, `domus fetch`
 copies it into the repo, commit. Or edit the repo copy and `domus apply`.
+
+### Migrating from GNU stow
+
+domus tracks real files, so symlinks into a stow directory are skipped (with a warning)
+until they are replaced:
+
+1. Track the paths in modules (`track = ["~/.config/kitty"]`) and run
+   `domus adopt --dry-run` to see what would happen.
+2. `domus adopt` replaces every symlink under a tracked path (including stow's folded
+   directory links) with a real copy of its target, copies files missing from the repo
+   into it and reports files whose repo copy differs (resolve them with
+   `domus fetch --force <path>` or `domus apply --force`). The stow directory is only
+   read.
+3. `stow -D` is not needed: the adopted links are already gone. It would only remove
+   the links domus did *not* adopt (untracked or skipped files), which may still be in
+   use. Do not run `stow` again for adopted packages: it would find real files where it
+   wants its links and stop with a conflict (or, with `--adopt`, move domus' files into
+   the stow directory). Once every package is adopted (`domus status` shows no symlink
+   warnings and `find ~ -lname '*<stow dir>*'` finds nothing), the stow directory can be
+   archived.
+
+A symlinked directory *above* a tracked path (say `~/.config` itself) is reported and
+left alone; replace it by hand.
 
 Phases run in order: packages → files → system steps → units → session steps.

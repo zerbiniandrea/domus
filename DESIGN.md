@@ -101,8 +101,8 @@ skipped (flatpak is not even queried) instead of failing.
 - Path mapping: `~/x` ↔ `files/home/x`, `/x` ↔ `files/root/x`. Live path = `<root>` +
   path, with `~` = the user's home inside root.
 - A tracked directory expands to every regular file under it (repo side ∪ live side),
-  minus `generated` paths and their descendants. Symlinks inside tracked dirs are reported
-  and skipped. State is per file.
+  minus `generated` paths and their descendants. Symlinks (at or inside tracked paths)
+  are reported and skipped, pointing at `domus adopt`. State is per file.
 - Hash = sha256 of content + unix mode bits.
 - 3-way classification per file with R = repo hash, L = live hash, B = base (state):
 
@@ -198,9 +198,38 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   right before it is written (the live content copied must be the one classified, the repo
   copy must still have its classified hash); otherwise fetch stops there (exit 1) and saves
   the state of what was fetched so far.
+- `domus adopt [<path>…] [--dry-run]` — migrate from GNU stow (or any symlink farm):
+  replace live symlinks under tracked paths with real copies of what they point to. Path
+  selection as for `fetch` (a path inside a tracked directory narrows the scan to it);
+  no paths = every `track` entry; a path matching no `track` entry is an error.
+  - Looked at: each component from the `track` entry down to the selected path (a
+    symlinked tracked file or directory, e.g. stow's folded `~/.config/noctalia`), and
+    every symlink below it when it is a real directory. `generated` paths are skipped.
+  - Not touched: a symlinked directory *above* the `track` entry (e.g. `~/.config`
+    itself): replacing it would copy files domus does not track, so it is reported
+    (`skipped … replace it by hand`) and nothing below it is adopted.
+  - Link targets are resolved inside `--root` (absolute targets and `..` never leave
+    it; with root `/` this is ordinary resolution). They are only read, never modified.
+  - A link to a file becomes a regular file with the target's content and mode, written
+    to a temp file next to the link and renamed over it. A link to a directory becomes a
+    real directory: a recursive copy (modes kept) is built in a temp directory next to
+    the link, then the link is removed and the temp directory renamed in its place (on
+    failure before the swap the temp directory is removed; a failed final rename puts
+    the link back). Symlinks inside the copied tree are followed (files and
+    directories); dangling links, loops and special files are reported and left out.
+  - Each new real file is then synced like a first fetch: repo copy missing → copied to
+    the repo; equal → base recorded; different → left as a conflict (resolve with
+    `fetch --force` or `apply --force`). Bases are saved at the end (also after an error,
+    for what was done).
+  - On the live system, links outside `~` are replaced through sudo (`install -d`,
+    `install -D -m`, `rm`, `mv -T`); with a non-`/` root sudo is never used.
+  - Output: one line per symlink adopted, per repo copy written, per conflict (or other
+    out-of-sync state) left, per thing skipped; `Nothing to adopt.` otherwise.
+    `--dry-run` (`-n`) prints the same with `would …` and writes nothing. Exit 0, or 1
+    on error (skips and conflicts are not errors).
 
 ## Out of scope for milestone 1
-Disable/undo, generated meta-packages, line edits, `adopt`, `why`, secrets, handlers,
+Disable/undo, generated meta-packages, line edits, `why`, secrets, handlers,
 packaging/releases.
 
 ## Code map
@@ -210,9 +239,9 @@ packaging/releases.
 | `src/model.rs` | Shared types (the contract between modules). |
 | `src/config/` | Parse/validate `domus.toml` and `module.toml`, discover modules. |
 | `src/graph.rs` | Enabled set + order. |
-| `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification, file ops. |
+| `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification, file ops, symlink adoption (`adopt.rs`). |
 | `src/backend/` | Package backends, unit backend, step runner — real impls + fakes. |
 | `src/plan.rs` | Build the plan (pure data: `Plan`, per-phase items, `Summary`). |
 | `src/apply.rs` | Execute a plan, record and save the state. |
-| `src/cli/` | clap CLI, wiring, exit codes (`mod.rs`), rendering (`render.rs`), `fetch` (`fetch.rs`). |
+| `src/cli/` | clap CLI, wiring, exit codes (`mod.rs`), rendering (`render.rs`), `fetch` (`fetch.rs`), `adopt` (`adopt.rs`). |
 | `src/main.rs` | Entry point, calls `cli::main`. |

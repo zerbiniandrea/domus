@@ -128,7 +128,11 @@ pub(crate) fn write_atomic(dest: &Path, content: &FileContent) -> Result<()> {
 }
 
 /// Writes `content` to a private temp file, then `install`s it at `dest` via `esc`.
-fn write_privileged(dest: &Path, content: &FileContent, esc: &dyn Privileged) -> Result<()> {
+pub(crate) fn write_privileged(
+    dest: &Path,
+    content: &FileContent,
+    esc: &dyn Privileged,
+) -> Result<()> {
     let tmp_dir = std::env::temp_dir();
     let (tmp, file) = create_temp(&tmp_dir, dest)?;
     // Keep the staged copy private; the real mode is applied by `install`.

@@ -87,8 +87,17 @@ impl fmt::Display for ExpandWarning {
             Self::Symlink {
                 module,
                 tracked,
-                side,
-            } => write!(f, "{module}: {tracked} is a symlink ({side} side), skipped"),
+                side: Side::Live,
+            } => write!(
+                f,
+                "{module}: {tracked} is a symlink (live side), skipped; run `domus adopt` to \
+                 replace it with a real file"
+            ),
+            Self::Symlink {
+                module,
+                tracked,
+                side: Side::Repo,
+            } => write!(f, "{module}: {tracked} is a symlink (repo side), skipped"),
             Self::Special {
                 module,
                 tracked,
@@ -317,7 +326,7 @@ fn kind_from(ft: fs::FileType) -> EntryKind {
 }
 
 /// Kind of `path` without following symlinks; `None` when missing.
-fn kind_of(path: &Path, esc: Option<&dyn Privileged>) -> Result<Option<EntryKind>> {
+pub(crate) fn kind_of(path: &Path, esc: Option<&dyn Privileged>) -> Result<Option<EntryKind>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(kind_from(meta.file_type()))),
         Err(e) if is_missing(&e) => Ok(None),
@@ -515,9 +524,12 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "m: ~/d/dirlink is a symlink (live side), skipped",
-                "m: ~/d/link is a symlink (live side), skipped",
-                "m: ~/top-link is a symlink (live side), skipped",
+                "m: ~/d/dirlink is a symlink (live side), skipped; run `domus adopt` to \
+                 replace it with a real file",
+                "m: ~/d/link is a symlink (live side), skipped; run `domus adopt` to replace \
+                 it with a real file",
+                "m: ~/top-link is a symlink (live side), skipped; run `domus adopt` to \
+                 replace it with a real file",
             ]
         );
     }

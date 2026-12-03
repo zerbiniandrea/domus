@@ -476,6 +476,15 @@ pub(crate) mod testutil {
         fn install(&self, _src: &Path, dest: &Path, _mode: u32) -> Result<()> {
             Err(self.fail(dest))
         }
+        fn make_dir(&self, dir: &Path, _mode: u32) -> Result<()> {
+            Err(self.fail(dir))
+        }
+        fn rename(&self, _from: &Path, to: &Path) -> Result<()> {
+            Err(self.fail(to))
+        }
+        fn remove_symlink(&self, path: &Path) -> Result<()> {
+            Err(self.fail(path))
+        }
     }
 
     /// A temp dir holding a config (`cfg/`) and a target root (`root/`, home `/home/test`).

@@ -70,6 +70,12 @@ pub enum FilesError {
         /// The offending path.
         path: PathBuf,
     },
+    /// A path that should still be a symlink (being adopted) is something else now.
+    #[error("{} is no longer a symlink", path.display())]
+    NotSymlink {
+        /// The offending path.
+        path: PathBuf,
+    },
     /// The source side of a copy does not exist.
     #[error("{} does not exist", path.display())]
     MissingSource {

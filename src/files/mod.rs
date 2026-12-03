@@ -15,6 +15,7 @@
 //! Everything that may need root goes through the [`Privileged`] trait; [`Sudo`] is the
 //! real implementation, tests use fakes.
 
+pub mod adopt;
 mod diff;
 mod error;
 mod expand;
