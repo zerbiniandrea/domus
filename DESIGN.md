@@ -22,7 +22,7 @@ installs.
 
 ```
 <config>/                         # --config / $DOMUS_CONFIG, default ~/dotfiles
-├── domus.toml                    # the profile: which modules are off
+├── domus.toml                    # the machine profile: settings (aur_helper)
 └── modules/
     └── noctalia/
         ├── module.toml
@@ -45,12 +45,15 @@ module's `files/` or `units/` folder, so tracked copies may themselves be named 
 ### domus.toml
 
 ```toml
-disabled = ["niri"]     # optional; every other module under modules/ is enabled
 aur_helper = "paru"     # needed when an enabled module lists AUR packages
 ```
 
-An empty file is a valid profile. `disabled` entries must name existing modules (typo →
-error). The old `requires` key is rejected with an explanation.
+An empty file is a valid profile. Every module under `modules/` is enabled unless its own
+`module.toml` says `disabled = true`. Keys of older formats are rejected with an
+explanation: `requires`, and `disabled` (the list of turned-off modules, which moved to
+the modules: ``…/domus.toml: `disabled` moved to the modules: put `disabled = true` in
+each module's module.toml (it listed `niri`, `alacritty`)``, the names shown when the old
+value was a list of strings).
 
 `aur_helper` is the command used for AUR installs: a plain command name (non-empty, no
 whitespace or `/`, not starting with `-`). It is optional, but there is no default: if any
@@ -65,6 +68,7 @@ pikaur do; helpers with another syntax are not supported yet.
 description = "Shell: bar, notifications, launcher, theming"   # required, non-empty
 requires = ["hyprland"]          # must exist and be enabled; runs before this module
 after = ["sddm"]                 # ordering only, if that module is enabled
+disabled = true                  # optional, default false: the module is not applied
 
 [packages]                       # one optional list per source
 pacman = ["noctalia"]
@@ -111,12 +115,15 @@ Keys of the old format get dedicated errors: `why` (renamed to `description`) an
 
 ## Resolution
 
-- Enabled set = every module under `modules/` minus the profile's `disabled`. A `disabled`
-  entry naming no module → config error.
+- Enabled set = every module under `modules/` except those with `disabled = true` in their
+  `module.toml`. A disabled module is not applied at all (no packages, files, units or
+  steps), is skipped by the file-overlap check and the `aur_helper` requirement, and is
+  shown as disabled by `domus why`; `plan` lists the disabled modules in one line.
 - A module's `requires` enables nothing. Each entry must name an existing module (unknown →
   error naming who required it, checked for disabled modules too) that is enabled
-  (`module `hyprland` requires `kitty`, which is disabled in domus.toml`, checked for
-  enabled modules only), and that module runs before this one in each phase.
+  (``module `hyprland` requires `kitty`, which is disabled
+  (modules/apps/kitty/module.toml)``, the path relative to the config, checked for enabled
+  modules only), and that module runs before this one in each phase.
 - An `after` naming a module that doesn't exist at all → config error (catches typos).
 - Order = topological sort over edges from `requires` and `after` (an `after` pointing to a
   disabled module is ignored). Ties broken by name (deterministic). Cycle → error listing
@@ -127,6 +134,11 @@ another module lists it too (the desired set is a union, so a shared package is 
 once). Use `requires` only when a module needs another module's files, steps or setup
 (e.g. a repo enabled in its `prepare` step), never just to share packages. Folders under
 `modules/` only organise.
+
+Guideline: **disabling lives in the module.** `disabled = true` sits next to the module's
+`description`, so the reason it is off is in one place and a disabled module travels with
+the repo. A per-machine override list (in `domus.toml`) may come back if a second machine
+appears; not now.
 
 ## Resources
 
@@ -276,7 +288,9 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   live-changed files (warning: run `domus fetch`), conflicts, steps that will run or are
   skipped (with the reason), unit managers to reload and units to restart (because unit
   files are written), units to enable or skipped. In-sync files and already-enabled
-  units are not listed. Unified diffs are shown only with `--diff` (or `-v`); by default
+  units are not listed. When any module is disabled, one dim line right before the summary
+  names them (`disabled: alacritty, niri`), so they are not forgotten; it does not affect
+  the exit code. Unified diffs are shown only with `--diff` (or `-v`); by default
   just paths, a short description and a summary line. Exit 2 when there are packages to
   install, files to write, units to enable or conflicts; steps (which run on every apply)
   and live-changed files (which apply leaves alone) do not count as changes; building the
