@@ -1,0 +1,5 @@
+---
+source: tests/cli.rs
+expression: "env.filter(&String::from_utf8(out.stderr).unwrap())"
+---
+error: 1 conflicting file(s): resolve them, or use `domus apply --force` to keep the repo side or `domus fetch --force` to keep the live side

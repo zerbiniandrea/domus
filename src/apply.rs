@@ -1,0 +1,502 @@
+//! Executing a [`Plan`]: phase by phase, module by module, stopping on the first error.
+//!
+//! The state is updated as files are written (and for files found in sync) and saved
+//! at the end, also when a later action failed, so a partial apply is never forgotten.
+
+use std::ffi::OsString;
+use std::io::Write;
+
+use anyhow::{Context as _, Result, bail};
+
+use crate::backend::{
+    CommandRunner, StepContext, StepOutcome, Systemctl, UnitBackend, package_backend, run_step,
+};
+use crate::files::{Privileged, State, write_live};
+use crate::model::{Config, Target, UnitScope};
+use crate::plan::{FileAction, Plan, StepPlan, UnitAction};
+
+/// What [`execute`] needs besides the plan and the state.
+#[derive(Clone)]
+pub struct ApplyContext<'a> {
+    /// The config the plan was built from (step modules are looked up here).
+    pub config: &'a Config,
+    /// Where domus operates.
+    pub target: &'a Target,
+    /// Runs installs, `systemctl` and steps.
+    pub runner: &'a dyn CommandRunner,
+    /// Escalation for writing system files on the live system.
+    pub privileged: &'a dyn Privileged,
+    /// `WAYLAND_DISPLAY`, as given to the plan.
+    pub wayland_display: Option<OsString>,
+}
+
+/// What [`execute`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// Packages installed.
+    pub packages: usize,
+    /// Files written.
+    pub files: usize,
+    /// Units enabled.
+    pub units: usize,
+    /// Steps run.
+    pub steps: usize,
+}
+
+/// Executes `plan`, writing progress lines to `out`.
+///
+/// Refuses a plan with blocking conflicts. Records in-sync bases and the hash of every
+/// written file in `state`, then saves it for `ctx.target` (if anything changed) whether
+/// or not execution succeeded.
+pub fn execute(
+    plan: &Plan,
+    ctx: &ApplyContext<'_>,
+    state: &mut State,
+    out: &mut dyn Write,
+) -> Result<Applied> {
+    let conflicts = plan.conflicts().count();
+    if conflicts > 0 {
+        bail!("{conflicts} conflicting file(s); resolve them or use --force");
+    }
+    let mut run = Run {
+        ctx,
+        state,
+        out,
+        dirty: false,
+        applied: Applied::default(),
+    };
+    let result = run.all(plan);
+    let Run {
+        state,
+        dirty,
+        applied,
+        ..
+    } = run;
+    if dirty {
+        let saved = state.save(ctx.target).context("cannot save the state");
+        match (&result, saved) {
+            (_, Ok(())) => {}
+            (Ok(()), Err(e)) => return Err(e),
+            (Err(_), Err(e)) => tracing::error!("{e:#}"),
+        }
+    }
+    result.map(|()| applied)
+}
+
+struct Run<'r, 'a> {
+    ctx: &'r ApplyContext<'a>,
+    state: &'r mut State,
+    out: &'r mut dyn Write,
+    dirty: bool,
+    applied: Applied,
+}
+
+impl Run<'_, '_> {
+    fn say(&mut self, line: std::fmt::Arguments<'_>) -> Result<()> {
+        writeln!(self.out, "{line}").context("cannot write output")
+    }
+
+    fn all(&mut self, plan: &Plan) -> Result<()> {
+        // Bases of files already in sync are true regardless of what follows.
+        for f in &plan.files {
+            if let FileAction::InSync { record: Some(hash) } = &f.action {
+                self.state.record(&f.entry.tracked, hash.clone());
+                self.dirty = true;
+            }
+        }
+        self.packages(plan)?;
+        self.files(plan)?;
+        self.steps(&plan.system)?;
+        self.units(plan)?;
+        self.steps(&plan.session)
+    }
+
+    fn packages(&mut self, plan: &Plan) -> Result<()> {
+        for p in plan.packages.iter().filter(|p| p.skip.is_none()) {
+            self.say(format_args!(
+                "==> installing {} packages: {}",
+                p.source,
+                p.names.join(" ")
+            ))?;
+            package_backend(p.source, self.ctx.runner, self.ctx.target)
+                .install(&p.names)
+                .with_context(|| format!("cannot install {} packages", p.source))?;
+            self.applied.packages += p.names.len();
+        }
+        Ok(())
+    }
+
+    fn files(&mut self, plan: &Plan) -> Result<()> {
+        for f in &plan.files {
+            let FileAction::Write { content, forced } = &f.action else {
+                continue;
+            };
+            let how = if *forced {
+                " (forced over conflict)"
+            } else {
+                ""
+            };
+            self.say(format_args!("==> writing {}{how}", f.entry.tracked))?;
+            let hash = write_live(&f.entry, self.ctx.target, content, self.ctx.privileged)
+                .with_context(|| format!("cannot write {}", f.entry.tracked))?;
+            self.state.record(&f.entry.tracked, hash);
+            self.dirty = true;
+            self.applied.files += 1;
+        }
+        Ok(())
+    }
+
+    fn steps(&mut self, steps: &[StepPlan]) -> Result<()> {
+        let step_ctx = StepContext {
+            runner: self.ctx.runner,
+            target: self.ctx.target,
+            config_dir: &self.ctx.config.dir,
+            wayland_display: self.ctx.wayland_display.clone(),
+        };
+        for s in steps {
+            if let Some(reason) = &s.skip {
+                self.say(format_args!(
+                    "==> skipping {} step of {}: {reason}",
+                    s.phase, s.module
+                ))?;
+                continue;
+            }
+            let module = self
+                .ctx
+                .config
+                .modules
+                .get(&s.module)
+                .with_context(|| format!("module `{}` is not in the config", s.module))?;
+            self.say(format_args!("==> running {} step of {}", s.phase, s.module))?;
+            match run_step(module, s.phase, &s.step, &step_ctx)? {
+                StepOutcome::Ran => self.applied.steps += 1,
+                StepOutcome::Skipped { reason } => {
+                    self.say(format_args!("    skipped: {reason}"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn units(&mut self, plan: &Plan) -> Result<()> {
+        let backend = Systemctl::new(self.ctx.runner, self.ctx.target);
+        for u in &plan.units {
+            if u.action != UnitAction::Enable {
+                continue;
+            }
+            let scope = match u.unit.scope {
+                UnitScope::System => "system",
+                UnitScope::User => "user",
+            };
+            self.say(format_args!(
+                "==> enabling {scope} unit {} ({})",
+                u.unit.name, u.module
+            ))?;
+            backend
+                .enable(&u.unit)
+                .with_context(|| format!("cannot enable {scope} unit `{}`", u.unit.name))?;
+            self.applied.units += 1;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{FakeRunner, Reply};
+    use crate::files::{FileContent, read_live};
+    use crate::model::{ModuleName, PackageSpec, Phase, Source, TrackedPath, UnitSpec};
+    use crate::plan::testutil::{NoPrivileged, World, step, track_home};
+    use crate::plan::{PlanInput, build};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    struct Outcome {
+        result: Result<Applied>,
+        out: String,
+        state: State,
+    }
+
+    fn plan_and_apply(w: &World, runner: &FakeRunner, force: bool) -> Outcome {
+        let order = w.order();
+        let target = w.target();
+        let mut state = State::load(&target).unwrap();
+        let privileged = NoPrivileged::default();
+        let plan = build(&PlanInput {
+            config: &w.config,
+            order: &order,
+            target: &target,
+            state: &state,
+            runner,
+            privileged: &privileged,
+            wayland_display: None,
+            force,
+        })
+        .unwrap();
+        apply_plan(w, &plan, runner, &target, &mut state)
+    }
+
+    fn apply_plan(
+        w: &World,
+        plan: &Plan,
+        runner: &FakeRunner,
+        target: &Target,
+        state: &mut State,
+    ) -> Outcome {
+        let privileged = NoPrivileged::default();
+        let mut out = Vec::new();
+        let result = execute(
+            plan,
+            &ApplyContext {
+                config: &w.config,
+                target,
+                runner,
+                privileged: &privileged,
+                wayland_display: None,
+            },
+            state,
+            &mut out,
+        );
+        assert_eq!(*privileged.calls.borrow(), 0);
+        Outcome {
+            result,
+            out: String::from_utf8(out).unwrap(),
+            state: State::load(target).unwrap(),
+        }
+    }
+
+    fn home(rel: &str) -> TrackedPath {
+        TrackedPath::Home(rel.into())
+    }
+
+    #[test]
+    fn writes_files_and_saves_state() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/app");
+        w.repo("m", ".config/app/new", "n\n", 0o600);
+        w.repo("m", ".config/app/same", "s\n", 0o644);
+        w.live(".config/app/same", "s\n", 0o644);
+        let o = plan_and_apply(&w, &FakeRunner::new(), false);
+        assert_eq!(o.result.unwrap().files, 1);
+        let live = w.live_path(".config/app/new");
+        assert_eq!(fs::read_to_string(&live).unwrap(), "n\n");
+        assert_eq!(
+            fs::metadata(&live).unwrap().permissions().mode() & 0o7777,
+            0o600
+        );
+        let n = FileContent::new(b"n\n".to_vec(), 0o600).hash();
+        let s = FileContent::new(b"s\n".to_vec(), 0o644).hash();
+        assert_eq!(o.state.base(&home(".config/app/new")), Some(&n));
+        assert_eq!(o.state.base(&home(".config/app/same")), Some(&s));
+        assert!(o.out.contains("writing ~/.config/app/new"));
+    }
+
+    #[test]
+    fn writes_the_planned_content_not_a_reread() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "planned\n", 0o644);
+        let order = w.order();
+        let target = w.target();
+        let mut state = State::default();
+        let runner = FakeRunner::new();
+        let plan = build(&PlanInput {
+            config: &w.config,
+            order: &order,
+            target: &target,
+            state: &state,
+            runner: &runner,
+            privileged: &NoPrivileged::default(),
+            wayland_display: None,
+            force: false,
+        })
+        .unwrap();
+        // The repo changes after planning: apply still writes what was shown.
+        w.repo("m", ".config/x", "later\n", 0o644);
+        let o = apply_plan(&w, &plan, &runner, &target, &mut state);
+        o.result.unwrap();
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "planned\n"
+        );
+    }
+
+    #[test]
+    fn live_changed_is_left_alone() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "old\n", 0o644);
+        w.live(".config/x", "edited\n", 0o644);
+        let target = w.target();
+        let mut st = State::default();
+        st.record(
+            &home(".config/x"),
+            FileContent::new(b"old\n".to_vec(), 0o644).hash(),
+        );
+        st.save(&target).unwrap();
+        let o = plan_and_apply(&w, &FakeRunner::new(), false);
+        assert_eq!(o.result.unwrap(), Applied::default());
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "edited\n"
+        );
+    }
+
+    #[test]
+    fn conflict_refused_unless_forced() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "repo\n", 0o644);
+        w.live(".config/x", "live\n", 0o644);
+        let o = plan_and_apply(&w, &FakeRunner::new(), false);
+        let err = o.result.unwrap_err().to_string();
+        assert!(err.contains("1 conflicting file"), "{err}");
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "live\n"
+        );
+        assert!(o.state.is_empty());
+
+        let o = plan_and_apply(&w, &FakeRunner::new(), true);
+        o.result.unwrap();
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "repo\n"
+        );
+        assert!(o.out.contains("forced over conflict"));
+        assert_eq!(
+            o.state.base(&home(".config/x")),
+            Some(&FileContent::new(b"repo\n".to_vec(), 0o644).hash())
+        );
+    }
+
+    #[test]
+    fn executes_phases_in_order_module_by_module() {
+        let mut w = World::new();
+        let root = w.root().display().to_string();
+        let a = w.module("a");
+        a.packages.push(PackageSpec {
+            name: "pa".into(),
+            source: Source::Pacman,
+        });
+        a.units.push(UnitSpec {
+            name: "a.service".into(),
+            scope: UnitScope::System,
+        });
+        step(a, Phase::System, "echo a-sys");
+        let b = w.module("b");
+        step(b, Phase::System, "echo b-sys");
+        b.units.push(UnitSpec {
+            name: "b.service".into(),
+            scope: UnitScope::System,
+        });
+        track_home(b, ".config/b");
+        w.repo("b", ".config/b", "b\n", 0o644);
+
+        let runner = FakeRunner::new()
+            .with(
+                format!("systemctl --root={root} is-enabled a.service"),
+                Reply::exit(1, "disabled\n", ""),
+            )
+            .with(
+                format!("systemctl --root={root} is-enabled b.service"),
+                Reply::exit(1, "disabled\n", ""),
+            );
+        let o = plan_and_apply(&w, &runner, false);
+        let applied = o.result.unwrap();
+        assert_eq!(
+            applied,
+            Applied {
+                packages: 1,
+                files: 1,
+                units: 2,
+                steps: 2
+            }
+        );
+        let interactive: Vec<String> = runner
+            .invocations()
+            .into_iter()
+            .filter(|i| i.interactive)
+            .map(|i| i.cmd.to_string())
+            .collect();
+        assert_eq!(
+            interactive,
+            [
+                format!("pacman --root {root} -S --needed pa"),
+                "bash -euo pipefail -c 'echo a-sys'".to_owned(),
+                "bash -euo pipefail -c 'echo b-sys'".to_owned(),
+                format!("systemctl --root={root} enable a.service"),
+                format!("systemctl --root={root} enable b.service"),
+            ]
+        );
+        let phases: Vec<&str> = o.out.lines().collect();
+        assert_eq!(phases.len(), 6, "{}", o.out);
+        assert!(phases[1].contains("writing ~/.config/b"));
+    }
+
+    #[test]
+    fn skipped_session_step_is_not_run() {
+        let mut w = World::new();
+        step(w.module("m"), Phase::Session, "echo hi");
+        let runner = FakeRunner::new();
+        let o = plan_and_apply(&w, &runner, false);
+        assert_eq!(o.result.unwrap().steps, 0);
+        assert_eq!(runner.invocations().len(), 0);
+        assert!(o.out.contains("skipping session step of m"));
+    }
+
+    #[test]
+    fn state_saved_after_partial_failure() {
+        let mut w = World::new();
+        let m = w.module("m");
+        track_home(m, ".config/x");
+        step(m, Phase::System, "false");
+        step(w.module("n"), Phase::System, "echo never");
+        w.repo("m", ".config/x", "x\n", 0o644);
+        let runner = FakeRunner::new().with("bash -euo pipefail -c false", Reply::exit(1, "", ""));
+        let o = plan_and_apply(&w, &runner, false);
+        let err = format!("{:#}", o.result.unwrap_err());
+        assert!(err.contains("system step of module `m` failed"), "{err}");
+        // Stopped at the failing step: the next module's step never ran.
+        assert_eq!(runner.invocations().len(), 1);
+        // The file written before the failure is in the saved state.
+        assert_eq!(
+            o.state.base(&home(".config/x")),
+            Some(&FileContent::new(b"x\n".to_vec(), 0o644).hash())
+        );
+        let target = w.target();
+        let entry_live = crate::files::FileEntry {
+            module: ModuleName("m".into()),
+            tracked: home(".config/x"),
+            repo: w.config.dir.join("modules/m/files/home/.config/x"),
+            live: w.live_path(".config/x"),
+        };
+        assert!(
+            read_live(&entry_live, &target, &NoPrivileged::default())
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn install_failure_stops_before_files() {
+        let mut w = World::new();
+        let root = w.root().display().to_string();
+        let m = w.module("m");
+        m.packages.push(PackageSpec {
+            name: "p".into(),
+            source: Source::Pacman,
+        });
+        track_home(m, ".config/x");
+        w.repo("m", ".config/x", "x\n", 0o644);
+        let runner = FakeRunner::new().with(
+            format!("pacman --root {root} -S --needed p"),
+            Reply::exit(1, "", ""),
+        );
+        let o = plan_and_apply(&w, &runner, false);
+        assert!(o.result.is_err());
+        assert!(!w.live_path(".config/x").exists());
+        assert!(o.state.is_empty());
+    }
+}

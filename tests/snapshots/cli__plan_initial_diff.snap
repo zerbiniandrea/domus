@@ -1,0 +1,17 @@
+---
+source: tests/cli.rs
+expression: "env.stdout(&[\"plan\", \"--diff\"], 2)"
+---
+files
+  + /etc/hostname (base): new, mode 644
+      --- /dev/null
+      +++ /etc/hostname
+      @@ -0,0 +1 @@
+      +box
+  + ~/.config/kitty/kitty.conf (kitty): new, mode 644
+      --- /dev/null
+      +++ ~/.config/kitty/kitty.conf
+      @@ -0,0 +1 @@
+      +font_size 12
+
+Plan: write 2 files.

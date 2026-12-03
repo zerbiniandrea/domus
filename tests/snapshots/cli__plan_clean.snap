@@ -1,0 +1,5 @@
+---
+source: tests/cli.rs
+expression: "env.stdout(&[\"plan\"], 0)"
+---
+Nothing to do.

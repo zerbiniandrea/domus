@@ -94,6 +94,8 @@ sources → error naming both modules. Milestone 1 **only installs** missing pac
 | flatpak | `flatpak list --app --columns=application` | `flatpak install --user -y flathub <ids>` |
 
 Interactive prompts are left to the tools (no `--noconfirm`).
+With a non-`/` root, AUR and flatpak packages cannot be installed: `plan` lists them as
+skipped (flatpak is not even queried) instead of failing.
 
 ### Tracked files
 - Path mapping: `~/x` ↔ `files/home/x`, `/x` ↔ `files/root/x`. Live path = `<root>` +
@@ -128,8 +130,11 @@ Enabled check: `systemctl [--user] is-enabled <unit>`. Enable: `sudo systemctl e
 ### Steps
 Run with `bash -euo pipefail -c <inline>` or `bash -euo pipefail <script>`, cwd = module
 dir, env `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR`, `DOMUS_CONFIG`. Steps run on
-every apply and must be idempotent. `session` steps run only when `WAYLAND_DISPLAY` is
-set; otherwise reported as skipped.
+every apply and must be idempotent. `session` steps run only when the target is the live
+system (root `/`) **and** `WAYLAND_DISPLAY` is set and non-empty; otherwise they are reported
+as skipped. Under a non-`/` root they never run, whatever `WAYLAND_DISPLAY` says (the
+session belongs to the machine running domus, not the target). This is decided when the
+plan is built.
 
 ## State
 
@@ -143,18 +148,45 @@ Written atomically. A missing state file = empty state. Unknown `version` → er
 
 ## Commands (milestone 1)
 
-Global flags: `--config <dir>`, `--root <dir>` (default `/`), `-v/--verbose`.
+Global flags:
 
-- `domus plan` — what `apply` would do: packages to install per source, files to write
-  (with unified diff), units to enable, steps that would run, conflicts. Exit code 0 when
-  nothing to do, 2 when there are changes, 1 on error.
-- `domus apply [--yes]` — shows the plan, asks for confirmation (unless `--yes`), executes
-  phases in order, module by module in resolved order within each phase. Stops on first
-  error. Updates state for files it wrote or found in sync.
-- `domus status` — per tracked file: in-sync / repo-changed / live-changed / conflict.
-  Quiet when everything is in sync.
-- `domus fetch [<path>…] [--force]` — copy live-changed files back into the repo; with
-  paths, only those.
+- `--config <dir>` — config directory; env `DOMUS_CONFIG`, default `$HOME/dotfiles`.
+- `--root <dir>` (default `/`) — the target. The user's home is `$HOME`, as a path
+  *inside* root (`--root /mnt` with `HOME=/home/me` → `/mnt/home/me`).
+- `-v/--verbose` — `-v` shows diffs and info logs, `-vv` debug, `-vvv` trace. Logs go to
+  stderr; `DOMUS_LOG` (a tracing `EnvFilter` directive) overrides the level.
+
+Exit codes: `0` success / nothing to do / all in sync; `2` (`plan`, `status` only) there
+are changes / out-of-sync files; `1` any error, including usage errors, refused conflicts
+and a declined confirmation. Errors are printed to stderr as `error: <cause chain>`.
+
+Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is unset.
+
+- `domus plan [--diff] [--force]` — what `apply` would do, grouped by phase: packages to
+  install per source, files to write (new / content changed / mode-only `mode 644 -> 755`),
+  live-changed files (warning: run `domus fetch`), conflicts, steps that will run or are
+  skipped (with the reason), units to enable or skipped. In-sync files and already-enabled
+  units are not listed. Unified diffs are shown only with `--diff` (or `-v`); by default
+  just paths, a short description and a summary line. Exit 2 when there are packages to
+  install, files to write, units to enable or conflicts; steps (which run on every apply)
+  and live-changed files (which apply leaves alone) do not count as changes.
+- `domus apply [--yes] [--force] [--diff]` — renders the plan; refuses (exit 1) if there
+  are conflicts, unless `--force`, which writes the repo side over them. Then asks
+  `Proceed? [y/N]` unless `--yes` (stdin not a terminal and no `--yes` → error); no
+  prompt when there is nothing to execute. Executes phases in order, module by module in
+  resolved order within each phase, writing exactly the content shown in the plan. Stops
+  on the first error; the state is saved anyway with every file written so far plus the
+  bases of files found in sync.
+- `domus status [--diff]` — one line per tracked file that is not in sync
+  (repo-changed / live-changed / conflict), plus expansion warnings. Prints nothing when
+  everything is in sync. Exit 0 when all in sync, 2 otherwise.
+- `domus fetch [<path>…] [--force]` — copy live-changed files back into the repo and
+  record their bases. Paths may be `~/…`, absolute, or relative to the current directory;
+  absolute paths are interpreted inside `--root` like `track` entries (so a shell-expanded
+  `~/x` works). A path naming a tracked directory selects every tracked file under it; a
+  path matching no tracked file is an error. If any selected file is in conflict, nothing
+  is fetched (exit 1) unless `--force`, which copies live over repo. Repo-changed files are
+  left alone (with a note when named explicitly).
 
 ## Out of scope for milestone 1
 Disable/undo, generated meta-packages, line edits, `adopt`, `why`, secrets, handlers,
@@ -169,5 +201,7 @@ packaging/releases.
 | `src/graph.rs` | Enabled set + order. |
 | `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification, file ops. |
 | `src/backend/` | Package backends, unit backend, step runner — real impls + fakes. |
-| `src/plan.rs`, `src/apply.rs` | Build the plan; execute it. |
-| `src/cli.rs`, `src/main.rs` | clap CLI, wiring, exit codes. |
+| `src/plan.rs` | Build the plan (pure data: `Plan`, per-phase items, `Summary`). |
+| `src/apply.rs` | Execute a plan, record and save the state. |
+| `src/cli/` | clap CLI, wiring, exit codes (`mod.rs`), rendering (`render.rs`), `fetch` (`fetch.rs`). |
+| `src/main.rs` | Entry point, calls `cli::main`. |

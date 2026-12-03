@@ -1,0 +1,293 @@
+//! End-to-end tests of the `domus` binary against a temp `--root` and file-only configs
+//! (no packages, units or steps that would touch the real system).
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+
+use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
+use predicates::prelude::*;
+use tempfile::TempDir;
+
+const HOME: &str = "/home/me";
+
+/// A temp dir with a config at `cfg/` and a target root at `root/`.
+struct Env {
+    tmp: TempDir,
+}
+
+impl Env {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("cfg")).unwrap();
+        fs::create_dir_all(tmp.path().join("root/home/me")).unwrap();
+        Self { tmp }
+    }
+
+    /// A config with module `kitty` tracking `~/.config/kitty` and module `base` tracking
+    /// `/etc/hostname`, with repo copies of both.
+    fn standard() -> Self {
+        let env = Self::new();
+        env.write("cfg/domus.toml", r#"requires = ["kitty", "base"]"#);
+        env.write(
+            "cfg/modules/kitty/module.toml",
+            "why = \"Terminal\"\n[files]\ntrack = [\"~/.config/kitty\"]\n",
+        );
+        env.write(
+            "cfg/modules/base/module.toml",
+            "why = \"Base system\"\n[files]\ntrack = [\"/etc/hostname\"]\n",
+        );
+        env.write(KITTY_REPO, "font_size 12\n");
+        env.write("cfg/modules/base/files/root/etc/hostname", "box\n");
+        env
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.tmp.path().join(rel)
+    }
+
+    fn write(&self, rel: &str, data: &str) {
+        let p = self.path(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, data).unwrap();
+        // Independent of the umask, so modes in snapshots are stable.
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    fn read(&self, rel: &str) -> String {
+        fs::read_to_string(self.path(rel)).unwrap()
+    }
+
+    fn domus(&self, args: &[&str]) -> Command {
+        let mut cmd = cargo_bin_cmd!("domus");
+        cmd.env_clear()
+            .env("HOME", HOME)
+            .env("PATH", "/usr/bin:/bin")
+            .env("DOMUS_CONFIG", self.path("cfg"))
+            .arg("--root")
+            .arg(self.path("root"))
+            .args(args);
+        cmd
+    }
+
+    /// stdout of a run, with the temp dir replaced by `[TMP]`.
+    fn stdout(&self, args: &[&str], code: i32) -> String {
+        let out = self.domus(args).assert().code(code).get_output().clone();
+        self.filter(&String::from_utf8(out.stdout).unwrap())
+    }
+
+    fn filter(&self, s: &str) -> String {
+        let tmp = self.tmp.path().canonicalize().unwrap();
+        s.replace(&*tmp.to_string_lossy(), "[TMP]")
+            .replace(&*self.tmp.path().to_string_lossy(), "[TMP]")
+    }
+}
+
+const KITTY_REPO: &str = "cfg/modules/kitty/files/home/.config/kitty/kitty.conf";
+const KITTY_LIVE: &str = "root/home/me/.config/kitty/kitty.conf";
+const STATE: &str = "root/home/me/.local/state/domus/state.json";
+
+#[test]
+fn plan_exit_codes_and_output() {
+    let env = Env::standard();
+    insta::assert_snapshot!("plan_initial", env.stdout(&["plan"], 2));
+    insta::assert_snapshot!("plan_initial_diff", env.stdout(&["plan", "--diff"], 2));
+    env.domus(&["apply", "--yes"]).assert().success();
+    insta::assert_snapshot!("plan_clean", env.stdout(&["plan"], 0));
+}
+
+#[test]
+fn plan_does_not_write() {
+    let env = Env::standard();
+    env.domus(&["plan"]).assert().code(2);
+    assert!(!env.path(KITTY_LIVE).exists());
+    assert!(!env.path(STATE).exists());
+}
+
+#[test]
+fn apply_yes_writes_files_and_state() {
+    let env = Env::standard();
+    fs::set_permissions(env.path(KITTY_REPO), fs::Permissions::from_mode(0o600)).unwrap();
+    insta::assert_snapshot!("apply_yes", env.stdout(&["apply", "--yes"], 0));
+    assert_eq!(env.read(KITTY_LIVE), "font_size 12\n");
+    assert_eq!(
+        fs::metadata(env.path(KITTY_LIVE))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o600
+    );
+    assert_eq!(env.read("root/etc/hostname"), "box\n");
+    let state: serde_json::Value = serde_json::from_str(&env.read(STATE)).unwrap();
+    assert_eq!(state["version"], 1);
+    let files = state["files"].as_object().unwrap();
+    let keys: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["/etc/hostname", "~/.config/kitty/kitty.conf"]);
+    // A second apply has nothing to do and needs no confirmation.
+    let out = env.stdout(&["apply"], 0);
+    assert_eq!(out, "Nothing to do.\n");
+}
+
+#[test]
+fn apply_without_tty_or_yes_is_refused() {
+    let env = Env::standard();
+    env.domus(&["apply"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("pass --yes"));
+    assert!(!env.path(KITTY_LIVE).exists());
+}
+
+#[test]
+fn mode_only_change_is_shown() {
+    let env = Env::standard();
+    env.domus(&["apply", "--yes"]).assert().success();
+    fs::set_permissions(env.path(KITTY_REPO), fs::Permissions::from_mode(0o755)).unwrap();
+    let out = env.stdout(&["plan"], 2);
+    assert!(
+        out.contains("~ ~/.config/kitty/kitty.conf (kitty): mode 644 -> 755"),
+        "{out}"
+    );
+}
+
+#[test]
+fn status_after_live_edit_then_fetch() {
+    let env = Env::standard();
+    env.domus(&["apply", "--yes"]).assert().success();
+    env.domus(&["status"]).assert().code(0).stdout("");
+
+    env.write(KITTY_LIVE, "font_size 14\n");
+    insta::assert_snapshot!("status_live_changed", env.stdout(&["status"], 2));
+    // plan warns but apply has nothing to write.
+    let plan = env.stdout(&["plan"], 0);
+    assert!(plan.contains("run `domus fetch`"), "{plan}");
+
+    let out = env.stdout(&["fetch", "~/.config/kitty/kitty.conf"], 0);
+    assert_eq!(out, "fetching ~/.config/kitty/kitty.conf\n");
+    assert_eq!(env.read(KITTY_REPO), "font_size 14\n");
+    env.domus(&["status"]).assert().code(0).stdout("");
+}
+
+#[test]
+fn fetch_path_forms_and_untracked() {
+    let env = Env::standard();
+    env.domus(&["apply", "--yes"]).assert().success();
+    env.write(KITTY_LIVE, "a\n");
+    env.write("root/etc/hostname", "other\n");
+    // A shell-expanded home path (absolute, inside --root) selecting a directory.
+    env.domus(&["fetch", "/home/me/.config/kitty"])
+        .assert()
+        .success();
+    assert_eq!(env.read(KITTY_REPO), "a\n");
+    assert_eq!(
+        env.read("cfg/modules/base/files/root/etc/hostname"),
+        "box\n"
+    );
+    env.domus(&["fetch", "/etc/nope"])
+        .assert()
+        .code(1)
+        .stderr("error: /etc/nope is not tracked by any enabled module\n");
+    // Without paths: everything live-changed.
+    env.domus(&["fetch"]).assert().success();
+    assert_eq!(
+        env.read("cfg/modules/base/files/root/etc/hostname"),
+        "other\n"
+    );
+    env.domus(&["fetch"])
+        .assert()
+        .success()
+        .stdout("Nothing to fetch.\n");
+}
+
+#[test]
+fn conflict_refusal_and_force() {
+    let env = Env::standard();
+    env.write(KITTY_LIVE, "live\n");
+    let out = env
+        .domus(&["apply", "--yes"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    insta::assert_snapshot!(
+        "apply_conflict_stderr",
+        env.filter(&String::from_utf8(out.stderr).unwrap())
+    );
+    assert_eq!(env.read(KITTY_LIVE), "live\n");
+
+    env.domus(&["fetch"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("refusing to fetch"));
+    assert_eq!(env.read(KITTY_REPO), "font_size 12\n");
+
+    env.domus(&["fetch", "--force", "~/.config/kitty"])
+        .assert()
+        .success();
+    assert_eq!(env.read(KITTY_REPO), "live\n");
+
+    // Recreate a conflict and resolve it the other way.
+    env.write(KITTY_LIVE, "live 2\n");
+    env.write(KITTY_REPO, "repo 2\n");
+    env.domus(&["apply", "--yes", "--force"]).assert().success();
+    assert_eq!(env.read(KITTY_LIVE), "repo 2\n");
+    env.domus(&["status"]).assert().code(0);
+}
+
+#[test]
+fn bad_config_error_message() {
+    let env = Env::new();
+    env.write("cfg/domus.toml", r#"requires = ["missing"]"#);
+    let out = env.domus(&["plan"]).assert().code(1).get_output().clone();
+    insta::assert_snapshot!(
+        "bad_config_unknown_module",
+        env.filter(&String::from_utf8(out.stderr).unwrap())
+    );
+
+    env.write("cfg/domus.toml", "requires = 3");
+    let out = env.domus(&["status"]).assert().code(1).get_output().clone();
+    let stderr = env.filter(&String::from_utf8(out.stderr).unwrap());
+    assert!(
+        stderr.starts_with("error: invalid [TMP]/cfg/domus.toml:"),
+        "{stderr}"
+    );
+
+    let missing = Env::new();
+    missing
+        .domus(&["--config", "/nonexistent/domus-config", "plan"])
+        .assert()
+        .code(1)
+        .stderr(
+            "error: cannot access config directory /nonexistent/domus-config: \
+             No such file or directory (os error 2)\n",
+        );
+}
+
+#[test]
+fn session_steps_never_run_under_root() {
+    let env = Env::new();
+    env.write("cfg/domus.toml", r#"requires = ["ui"]"#);
+    // Would fail loudly if it ran.
+    env.write(
+        "cfg/modules/ui/module.toml",
+        "why = \"UI\"\n[steps]\nsession = \"exit 7\"\n",
+    );
+    let out = env
+        .domus(&["apply", "--yes"])
+        .env("WAYLAND_DISPLAY", "wayland-1")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let out = env.filter(&String::from_utf8(out.stdout).unwrap());
+    assert!(out.contains("target is not the live system"), "{out}");
+}
+
+#[test]
+fn usage_errors_exit_1_and_help_exits_0() {
+    let env = Env::new();
+    env.domus(&["frobnicate"]).assert().code(1);
+    cargo_bin_cmd!("domus").arg("--help").assert().success();
+}
