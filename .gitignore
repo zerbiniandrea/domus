@@ -1,3 +1,6 @@
 /target
 *.pending-snap
 *.snap.new
+
+# logo export: font downloaded for assets/logo/export.py
+/assets/logo/*.ttf
