@@ -10,7 +10,7 @@ use crate::files::{
     FileEntry, Inspection, Privileged, State, Status, tracked_from_live, write_repo,
 };
 use crate::model::{Module, Target, TrackedPath};
-use crate::plan::inspect_all;
+use crate::plan::{Inspected, inspect_all};
 
 /// Maps a path given on the command line to a tracked path.
 ///
@@ -76,10 +76,22 @@ pub struct FetchInput<'a> {
 /// Refuses (before writing anything) when a selected file is in conflict and `force` is
 /// off, and when a given path matches no tracked file.
 pub fn fetch(input: &FetchInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<usize> {
-    let crate::plan::Inspected { files, warnings } =
-        inspect_all(input.modules, input.target, state, input.privileged)?;
+    let inspected = inspect_all(input.modules, input.target, state, input.privileged)?;
+    fetch_inspected(input, inspected, state, out)
+}
+
+/// [`fetch`] over files already inspected. Each file is re-checked right before it is
+/// written: if either side no longer has the hash it was classified with, fetching stops
+/// there with an error (the state is saved with what was fetched so far).
+pub fn fetch_inspected(
+    input: &FetchInput<'_>,
+    inspected: Inspected,
+    state: &mut State,
+    out: &mut dyn Write,
+) -> Result<usize> {
+    let Inspected { files, warnings } = inspected;
     for w in &warnings {
-        tracing::warn!("{w}");
+        writeln!(out, "warning: {w}")?;
     }
     let selected: Vec<&(FileEntry, Inspection)> = if input.paths.is_empty() {
         files.iter().collect()
@@ -151,6 +163,20 @@ pub fn fetch(input: &FetchInput<'_>, state: &mut State, out: &mut dyn Write) -> 
         } else {
             ""
         };
+        let changed = i
+            .changed_side(entry, input.target, input.privileged)
+            .with_context(|| format!("cannot re-check {}", entry.tracked))
+            .and_then(|side| match side {
+                Some(side) => Err(anyhow::anyhow!(
+                    "{} changed since it was inspected ({side} side); run `domus fetch` again",
+                    entry.tracked
+                )),
+                None => Ok(()),
+            });
+        if let Err(e) = changed {
+            result = Err(e);
+            break;
+        }
         writeln!(out, "fetching {}{forced}", entry.tracked)?;
         match write_repo(entry, live).with_context(|| format!("cannot fetch {}", entry.tracked)) {
             Ok(hash) => {
@@ -182,7 +208,7 @@ mod tests {
     use super::*;
     use crate::files::FileContent;
     use crate::plan::enabled_modules;
-    use crate::plan::testutil::{NoPrivileged, World, track_home};
+    use crate::plan::testutil::{NoPrivileged, World, put, track_home};
 
     fn t(root: &str) -> Target {
         Target {
@@ -293,5 +319,72 @@ mod tests {
         assert_eq!(r.unwrap(), 1);
         assert!(out.contains("forced"));
         assert_eq!(fs::read_to_string(&ra).unwrap(), "live\n");
+    }
+
+    /// Inspects, runs `edit`, then fetches what was inspected.
+    fn run_stale(w: &World, edit: impl FnOnce()) -> (Result<usize>, String) {
+        let order = w.order();
+        let modules = enabled_modules(&w.config, &order).unwrap();
+        let target = w.target();
+        let mut state = State::load(&target).unwrap();
+        let privileged = NoPrivileged::default();
+        let inspected = inspect_all(&modules, &target, &state, &privileged).unwrap();
+        edit();
+        let mut out = Vec::new();
+        let r = fetch_inspected(
+            &FetchInput {
+                modules: &modules,
+                target: &target,
+                privileged: &privileged,
+                paths: &[],
+                force: false,
+            },
+            inspected,
+            &mut state,
+            &mut out,
+        );
+        (r, String::from_utf8(out).unwrap())
+    }
+
+    fn stale_world() -> (World, PathBuf, PathBuf) {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/app");
+        let ra = w.repo("m", ".config/app/a", "old\n", 0o644);
+        let rb = w.repo("m", ".config/app/b", "old\n", 0o644);
+        w.live(".config/app/a", "new a\n", 0o644);
+        w.live(".config/app/b", "new b\n", 0o644);
+        base(&w, "old\n");
+        (w, ra, rb)
+    }
+
+    #[test]
+    fn live_edit_after_inspection_stops_before_fetching_it() {
+        let (w, ra, rb) = stale_world();
+        let (r, _) = run_stale(&w, || {
+            w.live(".config/app/b", "newer b\n", 0o644);
+        });
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            "~/.config/app/b changed since it was inspected (live side); run `domus fetch` again"
+        );
+        assert_eq!(fs::read_to_string(&ra).unwrap(), "new a\n");
+        assert_eq!(fs::read_to_string(&rb).unwrap(), "old\n");
+        // `a` was fetched before the error and its base saved.
+        let s = State::load(&w.target()).unwrap();
+        assert_eq!(
+            s.base(&home(".config/app/a")),
+            Some(&FileContent::new(b"new a\n".to_vec(), 0o644).hash())
+        );
+    }
+
+    #[test]
+    fn repo_edit_after_inspection_stops_before_fetching_it() {
+        let (w, ra, _) = stale_world();
+        let (r, _) = run_stale(&w, || {
+            put(&ra, "edited in repo\n", 0o644);
+        });
+        let err = r.unwrap_err().to_string();
+        assert!(err.contains("~/.config/app/a changed since it was inspected (repo side)"));
+        assert_eq!(fs::read_to_string(&ra).unwrap(), "edited in repo\n");
     }
 }

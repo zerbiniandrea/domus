@@ -291,3 +291,59 @@ fn usage_errors_exit_1_and_help_exits_0() {
     env.domus(&["frobnicate"]).assert().code(1);
     cargo_bin_cmd!("domus").arg("--help").assert().success();
 }
+
+/// Each expansion warning is shown exactly once per command (rendered, not also logged).
+/// Standalone (no `Env`) on purpose.
+#[test]
+fn expansion_warnings_are_shown_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = |rel: &str| tmp.path().join(rel);
+    let put = |rel: &str, data: &str| {
+        let path = p(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, data).unwrap();
+    };
+    put("cfg/domus.toml", r#"requires = ["kitty"]"#);
+    put(
+        "cfg/modules/kitty/module.toml",
+        "why = \"Terminal\"\n[files]\ntrack = [\"~/.config/kitty\"]\n",
+    );
+    put(
+        "cfg/modules/kitty/files/home/.config/kitty/theme.conf",
+        "x\n",
+    );
+    put("root/home/me/real.conf", "y\n");
+    fs::create_dir_all(p("root/home/me/.config/kitty")).unwrap();
+    std::os::unix::fs::symlink(
+        "../../real.conf",
+        p("root/home/me/.config/kitty/kitty.conf"),
+    )
+    .unwrap();
+
+    let needle = "~/.config/kitty/kitty.conf is a symlink";
+    for (args, code) in [
+        (&["plan"][..], 2),
+        (&["status"][..], 2),
+        (&["fetch"][..], 0),
+        (&["apply", "--yes"][..], 0),
+    ] {
+        let out = cargo_bin_cmd!("domus")
+            .env_clear()
+            .env("HOME", HOME)
+            .env("PATH", "/usr/bin:/bin")
+            .env("DOMUS_CONFIG", p("cfg"))
+            .arg("--root")
+            .arg(p("root"))
+            .args(args)
+            .assert()
+            .code(code)
+            .get_output()
+            .clone();
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(all.matches(needle).count(), 1, "domus {args:?}:\n{all}");
+    }
+}
