@@ -3,10 +3,10 @@
 A declarative system and dotfiles manager for a single Arch Linux machine.
 
 The machine is described as **modules**, one folder per intent, each with a `description`
-of why it exists. A module can declare packages (pacman, AUR via paru, flatpak), tracked
-files, systemd units to enable, and shell steps. Tracked files are **copied, not
-symlinked**, and synced both ways with a 3-way comparison against the last sync, so edits
-on either side are detected and conflicts are never overwritten silently.
+of why it exists. A module can declare packages (pacman, AUR via a helper such as paru,
+flatpak), tracked files, systemd units to enable, and shell steps. Tracked files are
+**copied, not symlinked**, and synced both ways with a 3-way comparison against the last
+sync, so edits on either side are detected and conflicts are never overwritten silently.
 
 See [DESIGN.md](DESIGN.md) for the full model.
 
@@ -38,7 +38,13 @@ the exceptions, and may be empty:
 
 ```toml
 disabled = ["niri"]   # optional
+aur_helper = "paru"   # required once an enabled module lists AUR packages
 ```
+
+`aur_helper` names the command used for `[packages] aur = [...]`; it must take pacman
+syntax (`-S --needed`), like paru, yay or pikaur. If it is not installed when AUR packages
+are missing, `apply` builds it from the AUR first (`git clone` + `makepkg -si`, after
+installing `git` and `base-devel`).
 
 `modules/kitty/module.toml`:
 
@@ -116,4 +122,5 @@ until they are replaced:
 A symlinked directory *above* a tracked path (say `~/.config` itself) is reported and
 left alone; replace it by hand.
 
-Phases run in order: prepare steps → packages → files → system steps → units → session steps.
+Phases run in order: prepare steps → packages (pacman, AUR helper build if needed, AUR,
+flatpak) → files → system steps → units → session steps.

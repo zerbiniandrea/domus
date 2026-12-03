@@ -87,6 +87,17 @@ pub enum BackendError {
         scope: UnitScope,
     },
 
+    /// AUR packages are to be installed but no AUR helper is configured.
+    #[error("no AUR helper configured: set `aur_helper` in domus.toml")]
+    NoAurHelper,
+
+    /// A temporary directory could not be created.
+    #[error("cannot create a temporary directory")]
+    TempDir {
+        #[source]
+        source: io::Error,
+    },
+
     /// A step exited unsuccessfully.
     #[error("{phase} step of module `{module}` failed ({status})")]
     StepFailed {

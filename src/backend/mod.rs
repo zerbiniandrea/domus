@@ -11,7 +11,10 @@ mod steps;
 mod units;
 
 pub use error::BackendError;
-pub use packages::{Aur, Flatpak, PackageBackend, Pacman, desired_packages, package_backend};
+pub use packages::{
+    AUR_BUILD_DEPS, Aur, Flatpak, PackageBackend, Pacman, bootstrap_aur_helper, desired_packages,
+    package_backend,
+};
 pub use runner::{
     Cmd, CmdOutput, CmdStatus, CommandRunner, FakeRunner, Invocation, ProcessRunner, Reply,
 };
