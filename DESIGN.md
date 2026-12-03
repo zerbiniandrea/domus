@@ -9,7 +9,7 @@ ways. Every module says **why** it exists.
 | Concept  | What it is |
 |----------|------------|
 | Module   | One intent: `modules/<name>/module.toml` + payload (scripts, tracked file copies). |
-| Group    | A module whose folder holds other modules (e.g. `modules/desktop/`): it requires them implicitly, and may have its own packages/files too. The machine profile (`domus.toml`) is a group too. |
+| Group    | A module with only `requires` (e.g. `desktop`). The machine profile (`domus.toml`) is a group too. |
 | Resource | Declarative item domus can plan/apply/diff: package, tracked file, unit. |
 | Step     | Shell hook run at a phase, for what resources can't express. |
 | State    | domus's memory: per-file hash at the last sync. |
@@ -32,11 +32,9 @@ flatpak remote).
             └── root/etc/sysctl.d/…         # tracked copies of /…
 ```
 
-Module identity is the folder name. Folders may nest (`modules/desktop/noctalia/`); the
-name is still the leaf folder name and must be unique (duplicate → error). A plain folder
-(no `module.toml`) only organises. A module folder that contains other module folders is
-their parent: it requires each module whose closest enclosing module folder it is (appended
-after its explicit `requires`). A child must not require its parent (that's a cycle).
+Module identity is the folder name. Nested folders under `modules/` are allowed for
+organisation (`modules/desktop/noctalia/`); the name is still the leaf folder name and
+must be unique (duplicate → error). A module folder cannot contain another module folder.
 Discovery skips hidden directories (name starting with `.`) and never descends into a
 module's `files/` folder, so tracked copies may themselves be named `module.toml`.
 

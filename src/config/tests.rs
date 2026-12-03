@@ -418,34 +418,13 @@ fn duplicate_module_names() {
 }
 
 #[test]
-fn nested_module_folders_are_required_by_their_parent() {
+fn nested_module_folders() {
     let tmp = tree(&[
-        ("domus.toml", r#"requires = ["desktop"]"#),
-        (
-            "modules/desktop/module.toml",
-            "why = \"x\"\nrequires = [\"fonts\", \"sddm\"]",
-        ),
-        ("modules/desktop/sddm/module.toml", r#"why = "y""#),
-        ("modules/desktop/more/noctalia/module.toml", r#"why = "y""#),
-        ("modules/desktop/hypr/module.toml", r#"why = "y""#),
-        ("modules/desktop/hypr/plugins/module.toml", r#"why = "z""#),
-        ("modules/fonts/module.toml", r#"why = "f""#),
-        // A parent's files/ payload is never scanned for children.
-        ("modules/desktop/files/home/module.toml", "not toml ["),
+        ("domus.toml", ""),
+        ("modules/desktop/module.toml", r#"why = "x""#),
+        ("modules/desktop/sub/noctalia/module.toml", r#"why = "y""#),
     ]);
-    let config = load(tmp.path()).unwrap();
-    let req = |m: &str| -> Vec<String> {
-        config.modules[&ModuleName(m.into())]
-            .requires
-            .iter()
-            .map(|n| n.0.clone())
-            .collect()
-    };
-    // Explicit entries first, then children not already listed; grandchildren belong to
-    // their own parent.
-    assert_eq!(req("desktop"), ["fonts", "sddm", "hypr", "noctalia"]);
-    assert_eq!(req("hypr"), ["plugins"]);
-    assert_eq!(req("sddm"), Vec::<String>::new());
+    insta::assert_snapshot!(load_err(&tmp), @"module folder [CONFIG]/modules/desktop/sub/noctalia is nested inside module folder [CONFIG]/modules/desktop; module folders cannot contain other modules");
 }
 
 #[test]
@@ -495,17 +474,14 @@ fn files_folder_outside_a_module_is_scanned() {
 }
 
 #[test]
-fn other_subfolders_of_a_module_can_hold_child_modules() {
+fn other_subfolders_of_a_module_are_still_checked_for_nesting() {
     let tmp = tree(&[
         ("domus.toml", ""),
         ("modules/m/module.toml", r#"why = "x""#),
         ("modules/m/scripts/module.toml", r#"why = "y""#),
     ]);
-    let config = load(tmp.path()).unwrap();
-    assert_eq!(
-        config.modules[&ModuleName("m".into())].requires,
-        [ModuleName("scripts".into())]
-    );
+    let err = load(tmp.path()).unwrap_err();
+    assert!(matches!(err, ConfigError::NestedModule { .. }), "{err}");
 }
 
 #[test]
