@@ -401,7 +401,7 @@ mod tests {
         Module {
             name: ModuleName(name.into()),
             dir: dir.join("cfg/modules").join(name),
-            why: "test".into(),
+            description: "test".into(),
             requires: Vec::new(),
             after: Vec::new(),
             packages: Vec::new(),

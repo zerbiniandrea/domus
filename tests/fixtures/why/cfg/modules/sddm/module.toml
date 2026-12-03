@@ -1,5 +1,7 @@
-why = "Login manager"
-packages = ["sddm"]
+description = "Login manager"
+
+[packages]
+pacman = ["sddm"]
 
 [units]
 system = ["sddm.service"]

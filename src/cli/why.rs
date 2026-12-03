@@ -97,7 +97,7 @@ fn join<T>(items: impl IntoIterator<Item = T>, f: impl Fn(T) -> String) -> Strin
 
 fn module_section(o: &mut Out, config: &Config, module: &Module) {
     let title = o.paint(Paint::Bold, &format!("module {}", module.name));
-    o.line(&format!("{title}: {}", module.why));
+    o.line(&format!("{title}: {}", module.description));
 
     let folder = module.dir.strip_prefix(&config.dir).unwrap_or(&module.dir);
     field(o, "folder", &folder.display().to_string());
@@ -192,7 +192,7 @@ fn package_section(o: &mut Out, config: &Config, name: &str, source: Source, mod
     let width = modules.iter().map(|m| m.name.0.len()).max().unwrap_or(0);
     for m in modules {
         let mark = disabled_mark(o, config, &m.name);
-        o.line(&format!("  {:<width$} {}{mark}", m.name.0, m.why));
+        o.line(&format!("  {:<width$} {}{mark}", m.name.0, m.description));
     }
 }
 
@@ -204,7 +204,10 @@ fn path_section(o: &mut Out, config: &Config, path: &TrackedPath) -> bool {
         let mark = disabled_mark(o, config, &m.name);
         for (kind, entries) in [("tracked by", &m.track), ("generated in", &m.generated)] {
             for entry in entries.iter().filter(|e| related(e, path)) {
-                lines.push(format!("  {kind} {} ({entry}){mark}: {}", m.name, m.why));
+                lines.push(format!(
+                    "  {kind} {} ({entry}){mark}: {}",
+                    m.name, m.description
+                ));
             }
         }
     }

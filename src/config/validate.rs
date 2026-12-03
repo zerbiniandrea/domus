@@ -1,10 +1,10 @@
 //! Turn raw serde structs into validated `model` types.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use super::ConfigError;
-use super::raw::{RawModule, RawProfile, RawScript, StringOr};
+use super::raw::{RawModule, RawPackages, RawProfile, RawScript, StringOr};
 use crate::model::{
     Module, ModuleName, PackageSpec, Phase, Profile, Source, Step, TrackedPath, UnitScope, UnitSpec,
 };
@@ -70,6 +70,42 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// Flatten `[packages]` (pacman, then aur, then flatpak). Names must be non-empty
+    /// without whitespace, and listed once per module: a repeat in the same list or a name
+    /// under two sources is an error.
+    fn packages(&self, raw: RawPackages) -> Result<Vec<PackageSpec>, ConfigError> {
+        let mut seen: HashMap<String, Source> = HashMap::new();
+        let mut packages = Vec::new();
+        for (source, names) in [
+            (Source::Pacman, raw.pacman),
+            (Source::Aur, raw.aur),
+            (Source::Flatpak, raw.flatpak),
+        ] {
+            for (i, name) in names.into_iter().enumerate() {
+                let key = format!("packages.{source}[{i}]");
+                if is_blank_or_spaced(&name) {
+                    return Err(self.invalid(key, format!("invalid package name {name:?}")));
+                }
+                match seen.get(&name) {
+                    Some(&first) if first == source => {
+                        return Err(self.invalid(key, format!("duplicate package {name:?}")));
+                    }
+                    Some(&first) => {
+                        return Err(self.invalid(
+                            key,
+                            format!("package {name:?} is also listed in `packages.{first}`"),
+                        ));
+                    }
+                    None => {
+                        seen.insert(name.clone(), source);
+                    }
+                }
+                packages.push(PackageSpec { name, source });
+            }
+        }
+        Ok(packages)
+    }
+
     fn step(
         &self,
         key: &str,
@@ -105,29 +141,14 @@ pub(super) fn module(
 ) -> Result<Module, ConfigError> {
     let ctx = Ctx { file };
 
-    if raw.why.trim().is_empty() {
-        return Err(ctx.invalid("why", "must not be empty: say why this module exists"));
+    if raw.description.trim().is_empty() {
+        return Err(ctx.invalid(
+            "description",
+            "must not be empty: say why this module exists",
+        ));
     }
 
-    let packages = raw
-        .packages
-        .into_iter()
-        .enumerate()
-        .map(|(i, pkg)| {
-            let (name, source) = match pkg {
-                StringOr::String(name) => (name, Source::Pacman),
-                StringOr::Table(t) => (t.name, t.from),
-            };
-            if is_blank_or_spaced(&name) {
-                Err(ctx.invalid(
-                    format!("packages[{i}]"),
-                    format!("invalid package name {name:?}"),
-                ))
-            } else {
-                Ok(PackageSpec { name, source })
-            }
-        })
-        .collect::<Result<_, _>>()?;
+    let packages = ctx.packages(raw.packages)?;
 
     let mut units = ctx.units("units.system", raw.units.system, UnitScope::System)?;
     units.extend(ctx.units("units.user", raw.units.user, UnitScope::User)?);
@@ -151,7 +172,7 @@ pub(super) fn module(
         generated: ctx.tracked_paths("files.generated", raw.files.generated)?,
         units,
         steps,
-        why: raw.why,
+        description: raw.description,
         name,
         dir,
     })

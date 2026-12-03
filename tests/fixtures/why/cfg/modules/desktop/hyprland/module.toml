@@ -1,7 +1,10 @@
-why = "Wayland compositor"
+description = "Wayland compositor"
 requires = ["kitty"]
 after = ["sddm"]
-packages = ["hyprland", "kitty", { name = "hyprshot", from = "aur" }]
+
+[packages]
+pacman = ["hyprland", "kitty"]
+aur = ["hyprshot"]
 
 [files]
 track = ["~/.config/hypr"]

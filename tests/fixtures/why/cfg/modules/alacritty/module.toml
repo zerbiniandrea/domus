@@ -1,2 +1,4 @@
-why = "Previous terminal, kept for reference"
-packages = ["alacritty", "git"]
+description = "Previous terminal, kept for reference"
+
+[packages]
+pacman = ["alacritty", "git"]

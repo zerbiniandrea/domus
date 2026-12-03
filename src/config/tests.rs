@@ -33,21 +33,19 @@ fn load_err(tmp: &TempDir) -> String {
 fn happy_path_full_module() {
     let tmp = tree(&[
         ("domus.toml", r#"disabled = ["sddm"]"#),
-        ("modules/desktop/module.toml", r#"why = "Group""#),
-        ("modules/sddm/module.toml", r#"why = "Login""#),
+        ("modules/desktop/module.toml", r#"description = "Group""#),
+        ("modules/sddm/module.toml", r#"description = "Login""#),
         (
             "modules/wm/noctalia/module.toml",
             r#"
-why = "Shell: bar, notifications"
+description = "Shell: bar, notifications"
 requires = ["hyprland"]
 after = ["sddm"]
-packages = [
-  "noctalia",
-  { name = "visual-studio-code-bin", from = "aur" },
-  { name = "app.zen_browser.zen", from = "flatpak" },
-  { name = "explicit", from = "pacman" },
-  { name = "defaulted" },
-]
+
+[packages]
+flatpak = ["app.zen_browser.zen"]
+aur = ["visual-studio-code-bin"]
+pacman = ["noctalia", "explicit"]
 
 [files]
 track = ["~/.config/noctalia/", "/etc/sysctl.d/99-sysrq.conf", "~/./a//b"]
@@ -73,7 +71,7 @@ session = { script = "scripts/session.sh" }
     assert_eq!(config.modules.len(), 3);
 
     let desktop = &config.modules[&ModuleName("desktop".into())];
-    assert_eq!(desktop.why, "Group");
+    assert_eq!(desktop.description, "Group");
     assert_eq!(desktop.dir, root.join("modules/desktop"));
     assert!(desktop.packages.is_empty() && desktop.steps.is_empty());
 
@@ -90,10 +88,9 @@ session = { script = "scripts/session.sh" }
         m.packages,
         [
             pkg("noctalia", Source::Pacman),
+            pkg("explicit", Source::Pacman),
             pkg("visual-studio-code-bin", Source::Aur),
             pkg("app.zen_browser.zen", Source::Flatpak),
-            pkg("explicit", Source::Pacman),
-            pkg("defaulted", Source::Pacman),
         ]
     );
     assert_eq!(
@@ -141,7 +138,7 @@ fn missing_modules_dir_means_no_modules() {
 
 #[test]
 fn relative_config_dir_is_made_absolute() {
-    let tmp = single(r#"why = "x""#);
+    let tmp = single(r#"description = "x""#);
     let nested = tmp.path().join("modules/..");
     let config = load(&nested).unwrap();
     assert!(config.dir.is_absolute());
@@ -157,7 +154,7 @@ fn missing_config_dir() {
 
 #[test]
 fn missing_profile() {
-    let tmp = tree(&[("modules/a/module.toml", r#"why = "x""#)]);
+    let tmp = tree(&[("modules/a/module.toml", r#"description = "x""#)]);
     insta::assert_snapshot!(load_err(&tmp), @"cannot read [CONFIG]/domus.toml");
 }
 
@@ -177,7 +174,7 @@ fn profile_unknown_key() {
 fn profile_empty_module_name() {
     let tmp = tree(&[
         ("domus.toml", r#"disabled = ["a", ""]"#),
-        ("modules/a/module.toml", r#"why = "x""#),
+        ("modules/a/module.toml", r#"description = "x""#),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: module name must not be empty");
 }
@@ -186,7 +183,7 @@ fn profile_empty_module_name() {
 fn profile_requires_was_removed() {
     let tmp = tree(&[
         ("domus.toml", r#"requires = ["a"]"#),
-        ("modules/a/module.toml", r#"why = "x""#),
+        ("modules/a/module.toml", r#"description = "x""#),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `requires` was removed from domus.toml: every module under modules/ is enabled; list exceptions in `disabled`");
 }
@@ -202,8 +199,8 @@ fn profile_requires_was_removed_even_next_to_disabled() {
 fn profile_disabled_unknown_module() {
     let tmp = tree(&[
         ("domus.toml", r#"disabled = ["a", "nirri"]"#),
-        ("modules/a/module.toml", r#"why = "x""#),
-        ("modules/niri/module.toml", r#"why = "y""#),
+        ("modules/a/module.toml", r#"description = "x""#),
+        ("modules/niri/module.toml", r#"description = "y""#),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: unknown module `nirri`");
 }
@@ -212,8 +209,8 @@ fn profile_disabled_unknown_module() {
 fn profile_disabled_excludes_module() {
     let tmp = tree(&[
         ("domus.toml", r#"disabled = ["niri"]"#),
-        ("modules/a/module.toml", r#"why = "x""#),
-        ("modules/wm/niri/module.toml", r#"why = "y""#),
+        ("modules/a/module.toml", r#"description = "x""#),
+        ("modules/wm/niri/module.toml", r#"description = "y""#),
     ]);
     let config = load(tmp.path()).unwrap();
     let order = crate::graph::resolve(&config).unwrap();
@@ -222,7 +219,7 @@ fn profile_disabled_excludes_module() {
 
 #[test]
 fn toml_syntax_error() {
-    let tmp = single("why = \"x\"\n[steps\n");
+    let tmp = single("description = \"x\"\n[steps\n");
     insta::assert_snapshot!(load_err(&tmp), @r"
     invalid [CONFIG]/modules/m/module.toml: TOML parse error at line 2, column 7
       |
@@ -234,7 +231,7 @@ fn toml_syntax_error() {
 
 #[test]
 fn module_unknown_top_level_key() {
-    let tmp = single("why = \"x\"\npackage = [\"a\"]\n");
+    let tmp = single("description = \"x\"\npackage = [\"a\"]\n");
     let err = load_err(&tmp);
     assert!(err.contains("modules/m/module.toml"), "{err}");
     assert!(err.contains("unknown field `package`"), "{err}");
@@ -247,48 +244,107 @@ fn module_unknown_nested_keys() {
         ("[files]\ntrak = []", "trak"),
         ("[units]\nsytem = []", "sytem"),
         ("[steps]\nboot = \"x\"", "boot"),
-        ("packages = [{ name = \"a\", source = \"aur\" }]", "source"),
         ("[steps]\nsystem = { script = \"s.sh\", args = [] }", "args"),
     ] {
-        let tmp = single(&format!("why = \"x\"\n{toml}\n"));
+        let tmp = single(&format!("description = \"x\"\n{toml}\n"));
         let err = load_err(&tmp);
         assert!(err.contains(&format!("unknown field `{field}`")), "{err}");
     }
 }
 
 #[test]
-fn missing_why() {
+fn missing_description() {
     let tmp = single("requires = []\n");
     let err = load_err(&tmp);
-    assert!(err.contains("missing field `why`"), "{err}");
+    assert!(err.contains("missing field `description`"), "{err}");
     assert!(err.contains("modules/m/module.toml"), "{err}");
 }
 
 #[test]
-fn empty_why() {
-    let tmp = single("why = \"  \"\n");
-    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `why`: must not be empty: say why this module exists");
+fn empty_description() {
+    let tmp = single("description = \"  \"\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `description`: must not be empty: say why this module exists");
 }
 
 #[test]
-fn bad_package_source() {
-    let tmp = single("why = \"x\"\npackages = [{ name = \"a\", from = \"snap\" }]\n");
+fn why_was_renamed() {
+    let tmp = single("why = \"x\"\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `why` was renamed to `description`");
+    // Also next to `description`, and before the packages migration error.
+    let tmp = single("description = \"x\"\nwhy = \"x\"\npackages = [\"a\"]\n");
     let err = load_err(&tmp);
-    assert!(err.contains("unknown variant `snap`"), "{err}");
-    assert!(err.contains("pacman"), "{err}");
+    assert!(err.ends_with("`why` was renamed to `description`"), "{err}");
 }
 
 #[test]
-fn bad_package_shape() {
-    let tmp = single("why = \"x\"\npackages = [42]\n");
+fn packages_array_is_now_a_table() {
+    for toml in [
+        "packages = [\"a\"]",
+        "packages = []",
+        "packages = [{ name = \"a\", from = \"aur\" }]",
+    ] {
+        let tmp = single(&format!("description = \"x\"\n{toml}\n"));
+        assert_eq!(
+            load_err(&tmp),
+            "[CONFIG]/modules/m/module.toml: `packages` is now a table: \
+             [packages] pacman = [...], aur = [...], flatpak = [...]",
+        );
+    }
+}
+
+#[test]
+fn unknown_package_source() {
+    let tmp = single("description = \"x\"\n[packages]\npacman = [\"a\"]\nsnap = [\"b\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"
+    invalid [CONFIG]/modules/m/module.toml: TOML parse error at line 4, column 1
+      |
+    4 | snap = ["b"]
+      | ^^^^
+    unknown field `snap`, expected one of `pacman`, `aur`, `flatpak`
+    "#);
+}
+
+#[test]
+fn bad_package_list_shape() {
+    let tmp = single("description = \"x\"\n[packages]\npacman = \"kitty\"\n");
     let err = load_err(&tmp);
-    assert!(err.contains("a string or a table"), "{err}");
+    assert!(err.contains("expected a sequence"), "{err}");
 }
 
 #[test]
 fn bad_package_name() {
-    let tmp = single("why = \"x\"\npackages = [\"ok\", { name = \"\" }]\n");
-    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `packages[1]`: invalid package name """#);
+    let tmp = single("description = \"x\"\n[packages]\naur = [\"ok\", \"\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `packages.aur[1]`: invalid package name """#);
+    let tmp = single("description = \"x\"\n[packages]\npacman = [\"a b\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `packages.pacman[0]`: invalid package name "a b""#);
+}
+
+#[test]
+fn duplicate_package_in_one_list() {
+    let tmp = single("description = \"x\"\n[packages]\nflatpak = [\"a\", \"b\", \"a\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `packages.flatpak[2]`: duplicate package "a""#);
+}
+
+#[test]
+fn package_under_two_sources_in_one_module() {
+    let tmp = single("description = \"x\"\n[packages]\npacman = [\"a\"]\naur = [\"a\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `packages.aur[0]`: package "a" is also listed in `packages.pacman`"#);
+}
+
+#[test]
+fn same_package_same_source_in_several_modules_is_fine() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[packages]\naur = [\"p\"]\n",
+        ),
+        (
+            "modules/b/module.toml",
+            "description = \"y\"\n[packages]\naur = [\"p\"]\n",
+        ),
+    ]);
+    load(tmp.path()).unwrap();
 }
 
 #[test]
@@ -339,7 +395,7 @@ fn bad_tracked_paths() {
     for (key, value, message) in cases {
         let field = key.trim_start_matches("files.");
         let tmp = single(&format!(
-            "why = \"x\"\n[files]\n{field} = [\"~/ok\", {value:?}]\n"
+            "description = \"x\"\n[files]\n{field} = [\"~/ok\", {value:?}]\n"
         ));
         assert_eq!(
             load_err(&tmp),
@@ -350,34 +406,34 @@ fn bad_tracked_paths() {
 
 #[test]
 fn bad_unit_name() {
-    let tmp = single("why = \"x\"\n[units]\nuser = [\"a b.service\"]\n");
+    let tmp = single("description = \"x\"\n[units]\nuser = [\"a b.service\"]\n");
     insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `units.user[0]`: invalid unit name "a b.service""#);
 }
 
 #[test]
 fn empty_requires_and_after_names() {
-    let tmp = single("why = \"x\"\nrequires = [\"\"]\n");
+    let tmp = single("description = \"x\"\nrequires = [\"\"]\n");
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `requires[0]`: module name must not be empty");
-    let tmp = single("why = \"x\"\nafter = [\"a\", \" \"]\n");
+    let tmp = single("description = \"x\"\nafter = [\"a\", \" \"]\n");
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `after[1]`: module name must not be empty");
 }
 
 #[test]
 fn empty_inline_step() {
-    let tmp = single("why = \"x\"\n[steps]\nsession = \"\"\n");
+    let tmp = single("description = \"x\"\n[steps]\nsession = \"\"\n");
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `steps.session`: inline command must not be empty");
 }
 
 #[test]
 fn bad_step_shape() {
-    let tmp = single("why = \"x\"\n[steps]\nsystem = [\"a\"]\n");
+    let tmp = single("description = \"x\"\n[steps]\nsystem = [\"a\"]\n");
     let err = load_err(&tmp);
     assert!(err.contains("a string or a table"), "{err}");
 }
 
 #[test]
 fn missing_script() {
-    let tmp = single("why = \"x\"\n[steps]\nsystem = { script = \"nope.sh\" }\n");
+    let tmp = single("description = \"x\"\n[steps]\nsystem = { script = \"nope.sh\" }\n");
     let err = load_err(&tmp);
     assert!(
         err.starts_with(
@@ -393,10 +449,10 @@ fn script_escaping_module_dir() {
         ("domus.toml", ""),
         (
             "modules/m/module.toml",
-            "why = \"x\"\n[steps]\nsystem = { script = \"../other/s.sh\" }\n",
+            "description = \"x\"\n[steps]\nsystem = { script = \"../other/s.sh\" }\n",
         ),
         ("modules/other/s.sh", "echo"),
-        ("modules/other/module.toml", "why = \"y\""),
+        ("modules/other/module.toml", "description = \"y\""),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `steps.system.script`: script "../other/s.sh" escapes the module directory"#);
 }
@@ -407,7 +463,7 @@ fn script_symlink_escaping_module_dir() {
         ("domus.toml", ""),
         (
             "modules/m/module.toml",
-            "why = \"x\"\n[steps]\nsystem = { script = \"link.sh\" }\n",
+            "description = \"x\"\n[steps]\nsystem = { script = \"link.sh\" }\n",
         ),
         ("outside.sh", "echo"),
     ]);
@@ -421,7 +477,7 @@ fn script_symlink_escaping_module_dir() {
 
 #[test]
 fn script_absolute() {
-    let tmp = single("why = \"x\"\n[steps]\nsystem = { script = \"/bin/true\" }\n");
+    let tmp = single("description = \"x\"\n[steps]\nsystem = { script = \"/bin/true\" }\n");
     insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `steps.system.script`: script "/bin/true" must be relative to the module directory"#);
 }
 
@@ -431,7 +487,7 @@ fn script_is_directory() {
         ("domus.toml", ""),
         (
             "modules/m/module.toml",
-            "why = \"x\"\n[steps]\nsystem = { script = \"dir\" }\n",
+            "description = \"x\"\n[steps]\nsystem = { script = \"dir\" }\n",
         ),
         ("modules/m/dir/f", ""),
     ]);
@@ -440,7 +496,7 @@ fn script_is_directory() {
 
 #[test]
 fn script_empty() {
-    let tmp = single("why = \"x\"\n[steps]\nsystem = { script = \"\" }\n");
+    let tmp = single("description = \"x\"\n[steps]\nsystem = { script = \"\" }\n");
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `steps.system.script`: script path must not be empty");
 }
 
@@ -448,8 +504,8 @@ fn script_empty() {
 fn duplicate_module_names() {
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/a/kitty/module.toml", r#"why = "x""#),
-        ("modules/b/kitty/module.toml", r#"why = "y""#),
+        ("modules/a/kitty/module.toml", r#"description = "x""#),
+        ("modules/b/kitty/module.toml", r#"description = "y""#),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"duplicate module `kitty`: [CONFIG]/modules/a/kitty and [CONFIG]/modules/b/kitty");
 }
@@ -458,15 +514,21 @@ fn duplicate_module_names() {
 fn nested_module_folders() {
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/desktop/module.toml", r#"why = "x""#),
-        ("modules/desktop/sub/noctalia/module.toml", r#"why = "y""#),
+        ("modules/desktop/module.toml", r#"description = "x""#),
+        (
+            "modules/desktop/sub/noctalia/module.toml",
+            r#"description = "y""#,
+        ),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"module folder [CONFIG]/modules/desktop/sub/noctalia is nested inside module folder [CONFIG]/modules/desktop; module folders cannot contain other modules");
 }
 
 #[test]
 fn module_file_directly_in_modules_dir() {
-    let tmp = tree(&[("domus.toml", ""), ("modules/module.toml", r#"why = "x""#)]);
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/module.toml", r#"description = "x""#),
+    ]);
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/module.toml must be inside a module folder, not directly in modules/");
 }
 
@@ -474,8 +536,8 @@ fn module_file_directly_in_modules_dir() {
 fn deep_grouping_folders_are_fine() {
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/a/b/c/leaf/module.toml", r#"why = "x""#),
-        ("modules/a/other/module.toml", r#"why = "y""#),
+        ("modules/a/b/c/leaf/module.toml", r#"description = "x""#),
+        ("modules/a/other/module.toml", r#"description = "y""#),
         ("modules/a/b/notes.txt", "not a module"),
     ]);
     let config = load(tmp.path()).unwrap();
@@ -488,7 +550,7 @@ fn module_files_payload_is_not_scanned() {
     // A tracked copy named module.toml (even invalid TOML) is payload, not a module.
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/m/module.toml", r#"why = "x""#),
+        ("modules/m/module.toml", r#"description = "x""#),
         ("modules/m/files/home/module.toml", "not = [valid"),
         ("modules/m/files/home/sub/module.toml", ""),
     ]);
@@ -502,8 +564,8 @@ fn files_folder_outside_a_module_is_scanned() {
     // `files/` is only special directly inside a module folder.
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/files/kitty/module.toml", r#"why = "x""#),
-        ("modules/m/other/files/module.toml", r#"why = "y""#),
+        ("modules/files/kitty/module.toml", r#"description = "x""#),
+        ("modules/m/other/files/module.toml", r#"description = "y""#),
     ]);
     let config = load(tmp.path()).unwrap();
     let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
@@ -514,8 +576,8 @@ fn files_folder_outside_a_module_is_scanned() {
 fn other_subfolders_of_a_module_are_still_checked_for_nesting() {
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/m/module.toml", r#"why = "x""#),
-        ("modules/m/scripts/module.toml", r#"why = "y""#),
+        ("modules/m/module.toml", r#"description = "x""#),
+        ("modules/m/scripts/module.toml", r#"description = "y""#),
     ]);
     let err = load(tmp.path()).unwrap_err();
     assert!(matches!(err, ConfigError::NestedModule { .. }), "{err}");
@@ -525,10 +587,10 @@ fn other_subfolders_of_a_module_are_still_checked_for_nesting() {
 fn hidden_directories_are_skipped() {
     let tmp = tree(&[
         ("domus.toml", ""),
-        ("modules/m/module.toml", r#"why = "x""#),
+        ("modules/m/module.toml", r#"description = "x""#),
         ("modules/.git/m/module.toml", "garbage ["),
-        ("modules/.trash/x/module.toml", r#"why = "y""#),
-        ("modules/g/.cache/m/module.toml", r#"why = "dup""#),
+        ("modules/.trash/x/module.toml", r#"description = "y""#),
+        ("modules/g/.cache/m/module.toml", r#"description = "dup""#),
     ]);
     let config = load(tmp.path()).unwrap();
     let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
@@ -539,7 +601,7 @@ fn hidden_directories_are_skipped() {
 fn hidden_config_dir_itself_is_allowed() {
     let tmp = tree(&[
         (".dotfiles/domus.toml", ""),
-        (".dotfiles/modules/m/module.toml", r#"why = "x""#),
+        (".dotfiles/modules/m/module.toml", r#"description = "x""#),
     ]);
     let config = load(&tmp.path().join(".dotfiles")).unwrap();
     assert_eq!(config.modules.len(), 1);
@@ -551,9 +613,9 @@ fn after_unknown_module_is_an_error() {
         ("domus.toml", ""),
         (
             "modules/a/module.toml",
-            "why = \"x\"\nafter = [\"b\", \"sdm\"]",
+            "description = \"x\"\nafter = [\"b\", \"sdm\"]",
         ),
-        ("modules/b/module.toml", r#"why = "y""#),
+        ("modules/b/module.toml", r#"description = "y""#),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/a/module.toml: `after[1]`: unknown module `sdm`");
 }
@@ -562,8 +624,11 @@ fn after_unknown_module_is_an_error() {
 fn after_existing_but_disabled_module_is_fine() {
     let tmp = tree(&[
         ("domus.toml", r#"disabled = ["sddm"]"#),
-        ("modules/a/module.toml", "why = \"x\"\nafter = [\"sddm\"]"),
-        ("modules/sddm/module.toml", r#"why = "y""#),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\nafter = [\"sddm\"]",
+        ),
+        ("modules/sddm/module.toml", r#"description = "y""#),
     ]);
     let config = load(tmp.path()).unwrap();
     let order = crate::graph::resolve(&config).unwrap();
@@ -585,11 +650,11 @@ fn loaded_config_resolves() {
         ("domus.toml", ""),
         (
             "modules/desktop/module.toml",
-            "why = \"g\"\nrequires = [\"kitty\"]",
+            "description = \"g\"\nrequires = [\"kitty\"]",
         ),
         (
             "modules/apps/kitty/module.toml",
-            "why = \"t\"\nafter = [\"desktop\"]",
+            "description = \"t\"\nafter = [\"desktop\"]",
         ),
     ]);
     let config = load(tmp.path()).unwrap();
