@@ -63,13 +63,6 @@ pub enum ConfigError {
     /// A module folder's name is not valid UTF-8.
     #[error("module folder name is not valid UTF-8: {}", path.display())]
     NonUtf8Name { path: PathBuf },
-    /// A module folder contains another module folder.
-    #[error(
-        "module folder {} is nested inside module folder {}; module folders cannot contain other modules",
-        inner.display(),
-        outer.display()
-    )]
-    NestedModule { outer: PathBuf, inner: PathBuf },
     /// Two module folders share the same (leaf) name.
     #[error("duplicate module `{name}`: {} and {}", first.display(), second.display())]
     DuplicateModule {
@@ -92,8 +85,9 @@ pub enum ConfigError {
 /// Load and validate the config directory `dir`.
 ///
 /// Reads `<dir>/domus.toml` and every `module.toml` found at any depth under
-/// `<dir>/modules/` (a missing `modules/` means no modules). All paths in the result are
-/// absolute, rooted at the canonicalized `dir`.
+/// `<dir>/modules/` (a missing `modules/` means no modules). A module folder inside another
+/// module folder is that module's child: the parent requires it implicitly. All paths in the
+/// result are absolute, rooted at the canonicalized `dir`.
 pub fn load(dir: &Path) -> Result<Config, ConfigError> {
     let dir = dir
         .canonicalize()
@@ -105,12 +99,18 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
     let profile_path = dir.join(PROFILE_FILE);
     let profile = validate::profile(&profile_path, parse_file(&profile_path)?)?;
 
+    let found = discover(&dir.join(MODULES_DIR))?;
     let mut modules = BTreeMap::new();
-    for (name, module_dir) in discover(&dir.join(MODULES_DIR))? {
+    for (name, module_dir) in &found {
         let file = module_dir.join(MODULE_FILE);
         let raw = parse_file(&file)?;
-        let module = validate::module(name.clone(), module_dir, &file, raw)?;
-        modules.insert(name, module);
+        let mut module = validate::module(name.clone(), module_dir.clone(), &file, raw)?;
+        for child in children(name, &found) {
+            if !module.requires.contains(&child) {
+                module.requires.push(child);
+            }
+        }
+        modules.insert(name.clone(), module);
     }
     check_after_targets(&modules)?;
 
@@ -195,20 +195,6 @@ fn discover(root: &Path) -> Result<BTreeMap<ModuleName, PathBuf>, ConfigError> {
         }
     }
 
-    for inner in &dirs {
-        let outer = inner
-            .ancestors()
-            .skip(1)
-            .take_while(|a| *a != root)
-            .find(|a| dirs.contains(*a));
-        if let Some(outer) = outer {
-            return Err(ConfigError::NestedModule {
-                outer: outer.to_path_buf(),
-                inner: inner.clone(),
-            });
-        }
-    }
-
     let mut modules: BTreeMap<ModuleName, PathBuf> = BTreeMap::new();
     for dir in dirs {
         let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
@@ -225,4 +211,21 @@ fn discover(root: &Path) -> Result<BTreeMap<ModuleName, PathBuf>, ConfigError> {
         modules.insert(name, dir);
     }
     Ok(modules)
+}
+
+/// Modules whose closest enclosing module folder is `parent`'s, sorted by name.
+fn children(parent: &ModuleName, found: &BTreeMap<ModuleName, PathBuf>) -> Vec<ModuleName> {
+    let Some(parent_dir) = found.get(parent) else {
+        return Vec::new();
+    };
+    found
+        .iter()
+        .filter(|(_, dir)| {
+            dir.ancestors()
+                .skip(1)
+                .find(|a| found.values().any(|d| d == a))
+                .is_some_and(|closest| closest == parent_dir)
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
