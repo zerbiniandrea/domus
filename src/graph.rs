@@ -1,36 +1,23 @@
 //! Enabled module set and execution order. See DESIGN.md, "Resolution".
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{Config, ModuleName};
-
-/// Who asked for a module to be enabled.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RequiredBy {
-    /// The machine profile, `domus.toml`.
-    Profile,
-    /// Another module's `requires`.
-    Module(ModuleName),
-}
-
-impl fmt::Display for RequiredBy {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Profile => f.write_str("the profile (domus.toml)"),
-            Self::Module(name) => write!(f, "module `{name}`"),
-        }
-    }
-}
 
 /// Why the enabled set or its order could not be computed.
 #[derive(Debug, thiserror::Error)]
 pub enum GraphError {
     /// A `requires` entry names a module that doesn't exist.
-    #[error("unknown module `{name}`, required by {required_by}")]
+    #[error("unknown module `{name}`, required by module `{required_by}`")]
     UnknownModule {
         name: ModuleName,
-        required_by: RequiredBy,
+        required_by: ModuleName,
+    },
+    /// An enabled module requires a module that `domus.toml` disables.
+    #[error("module `{module}` requires `{required}`, which is disabled in domus.toml")]
+    RequiresDisabled {
+        module: ModuleName,
+        required: ModuleName,
     },
     /// `requires`/`after` edges form a cycle. `path` starts and ends with the same module;
     /// each module depends on the next one.
@@ -47,8 +34,9 @@ fn fmt_path(path: &[ModuleName]) -> String {
 
 /// Compute the enabled modules in execution order.
 ///
-/// The enabled set is the profile's `requires`, closed transitively over each module's
-/// `requires`. The order is a topological sort where each module comes after everything it
+/// Every module is enabled except those the profile lists in `disabled`. A module's
+/// `requires` enables nothing: each entry must exist (checked for every module) and be
+/// enabled (checked for enabled modules). The order is a topological sort where each module comes after everything it
 /// `requires` and every *enabled* module it lists in `after`; ties are broken by name.
 pub fn resolve(config: &Config) -> Result<Vec<ModuleName>, GraphError> {
     let enabled = enabled_set(config)?;
@@ -104,32 +92,29 @@ pub fn resolve(config: &Config) -> Result<Vec<ModuleName>, GraphError> {
     }
 }
 
-/// Close the profile's `requires` over modules' `requires`.
+/// Every module not disabled by the profile, after checking that their `requires` hold.
 fn enabled_set(config: &Config) -> Result<BTreeSet<&ModuleName>, GraphError> {
-    let mut enabled = BTreeSet::new();
-    let mut queue: VecDeque<(&ModuleName, RequiredBy)> = config
-        .profile
-        .requires
-        .iter()
-        .map(|name| (name, RequiredBy::Profile))
-        .collect();
-    while let Some((name, required_by)) = queue.pop_front() {
-        let Some((name, module)) = config.modules.get_key_value(name) else {
-            return Err(GraphError::UnknownModule {
-                name: name.clone(),
-                required_by,
-            });
-        };
-        if enabled.insert(name) {
-            queue.extend(
-                module
-                    .requires
-                    .iter()
-                    .map(|dep| (dep, RequiredBy::Module(name.clone()))),
-            );
+    for module in config.modules.values() {
+        for dep in &module.requires {
+            if !config.modules.contains_key(dep) {
+                return Err(GraphError::UnknownModule {
+                    name: dep.clone(),
+                    required_by: module.name.clone(),
+                });
+            }
+            if !config.is_disabled(&module.name) && config.is_disabled(dep) {
+                return Err(GraphError::RequiresDisabled {
+                    module: module.name.clone(),
+                    required: dep.clone(),
+                });
+            }
         }
     }
-    Ok(enabled)
+    Ok(config
+        .modules
+        .keys()
+        .filter(|name| !config.is_disabled(name))
+        .collect())
 }
 
 /// Every module left in `pending` has a dependency also in `pending`, so following
@@ -182,12 +167,12 @@ mod tests {
         list.iter().copied().map(name).collect()
     }
 
-    /// `modules`: `(name, requires, after)`.
-    fn config(profile: &[&str], modules: &[(&str, &[&str], &[&str])]) -> Config {
+    /// `modules`: `(name, requires, after)`; `disabled` goes into the profile.
+    fn config(disabled: &[&str], modules: &[(&str, &[&str], &[&str])]) -> Config {
         Config {
             dir: PathBuf::from("/config"),
             profile: Profile {
-                requires: names(profile),
+                disabled: names(disabled),
             },
             modules: modules
                 .iter()
@@ -219,53 +204,50 @@ mod tests {
     }
 
     #[test]
-    fn empty_profile_enables_nothing() {
-        let c = config(&[], &[("a", &[], &[])]);
+    fn no_modules_enables_nothing() {
+        let c = config(&[], &[]);
         assert_eq!(order(&c), Vec::<String>::new());
     }
 
     #[test]
-    fn requires_closure_is_transitive_and_excludes_unrequired() {
+    fn every_module_is_enabled_unless_disabled() {
         let c = config(
-            &["desktop"],
+            &["niri"],
             &[
-                ("desktop", &["noctalia"], &[]),
                 ("noctalia", &["hyprland"], &[]),
                 ("hyprland", &[], &[]),
-                ("unused", &[], &[]),
+                ("niri", &[], &[]),
+                ("unrequired", &[], &[]),
             ],
         );
-        assert_eq!(order(&c), ["hyprland", "noctalia", "desktop"]);
+        assert_eq!(order(&c), ["hyprland", "noctalia", "unrequired"]);
     }
 
     #[test]
     fn ties_are_broken_by_name() {
-        let c = config(
-            &["z", "a", "m"],
-            &[("z", &[], &[]), ("a", &[], &[]), ("m", &[], &[])],
-        );
+        let c = config(&[], &[("z", &[], &[]), ("a", &[], &[]), ("m", &[], &[])]);
         assert_eq!(order(&c), ["a", "m", "z"]);
     }
 
     #[test]
-    fn order_is_deterministic_across_profile_order() {
-        let modules: &[(&str, &[&str], &[&str])] = &[
-            ("base", &[], &[]),
-            ("x", &["base"], &[]),
-            ("y", &["base"], &[]),
-            ("top", &["y", "x"], &[]),
-        ];
-        let a = order(&config(&["top", "base"], modules));
-        let b = order(&config(&["base", "top", "x"], modules));
-        assert_eq!(a, b);
-        assert_eq!(a, ["base", "x", "y", "top"]);
+    fn requires_orders_before() {
+        let c = config(
+            &[],
+            &[
+                ("base", &[], &[]),
+                ("x", &["base"], &[]),
+                ("y", &["base"], &[]),
+                ("a_top", &["y", "x"], &[]),
+            ],
+        );
+        assert_eq!(order(&c), ["base", "x", "y", "a_top"]);
     }
 
     #[test]
     fn ready_modules_are_picked_by_name_as_they_unlock() {
         // `b` unlocks only after `c`; `a` and `d` are free.
         let c = config(
-            &["a", "b", "c", "d"],
+            &[],
             &[
                 ("a", &[], &[]),
                 ("b", &["c"], &[]),
@@ -278,59 +260,63 @@ mod tests {
 
     #[test]
     fn after_orders_when_target_enabled() {
-        let c = config(&["a", "sddm"], &[("a", &[], &["sddm"]), ("sddm", &[], &[])]);
+        let c = config(&[], &[("a", &[], &["sddm"]), ("sddm", &[], &[])]);
         assert_eq!(order(&c), ["sddm", "a"]);
     }
 
     #[test]
     fn after_ignored_when_target_disabled_or_unknown() {
         let c = config(
-            &["a"],
+            &["sddm"],
             &[("a", &[], &["sddm", "nonexistent"]), ("sddm", &[], &[])],
         );
         assert_eq!(order(&c), ["a"]);
     }
 
     #[test]
-    fn after_does_not_enable() {
-        let c = config(&["b"], &[("a", &[], &[]), ("b", &[], &["a"])]);
-        assert_eq!(order(&c), ["b"]);
-    }
-
-    #[test]
-    fn group_modules_resolve() {
+    fn disabled_module_may_require_anything_existing() {
+        // `old` is off and requires another disabled module: not an error.
         let c = config(
-            &["desktop"],
+            &["old", "older"],
             &[
-                ("desktop", &["kitty", "sway"], &[]),
-                ("kitty", &[], &[]),
-                ("sway", &[], &[]),
+                ("old", &["older"], &[]),
+                ("older", &[], &[]),
+                ("a", &[], &[]),
             ],
         );
-        assert_eq!(order(&c), ["kitty", "sway", "desktop"]);
+        assert_eq!(order(&c), ["a"]);
     }
 
     #[test]
-    fn unknown_module_from_profile() {
-        let c = config(&["nope"], &[]);
-        insta::assert_snapshot!(error(&c), @"unknown module `nope`, required by the profile (domus.toml)");
+    fn requires_disabled_module() {
+        let c = config(
+            &["kitty"],
+            &[("hyprland", &["kitty"], &[]), ("kitty", &[], &[])],
+        );
+        insta::assert_snapshot!(error(&c), @"module `hyprland` requires `kitty`, which is disabled in domus.toml");
     }
 
     #[test]
     fn unknown_module_from_module() {
+        let c = config(&[], &[("a", &["ghost"], &[])]);
+        insta::assert_snapshot!(error(&c), @"unknown module `ghost`, required by module `a`");
+    }
+
+    #[test]
+    fn unknown_module_from_disabled_module() {
         let c = config(&["a"], &[("a", &["ghost"], &[])]);
         insta::assert_snapshot!(error(&c), @"unknown module `ghost`, required by module `a`");
     }
 
     #[test]
     fn requires_cycle() {
-        let c = config(&["a"], &[("a", &["b"], &[]), ("b", &["a"], &[])]);
+        let c = config(&[], &[("a", &["b"], &[]), ("b", &["a"], &[])]);
         insta::assert_snapshot!(error(&c), @"dependency cycle: a -> b -> a");
     }
 
     #[test]
     fn self_cycle() {
-        let c = config(&["a"], &[("a", &["a"], &[])]);
+        let c = config(&[], &[("a", &["a"], &[])]);
         insta::assert_snapshot!(error(&c), @"dependency cycle: a -> a");
     }
 
@@ -338,7 +324,7 @@ mod tests {
     fn cycle_through_after_reports_only_the_cycle() {
         // `top` depends on the cycle but is not part of it.
         let c = config(
-            &["top"],
+            &[],
             &[
                 ("top", &["c"], &[]),
                 ("c", &["d"], &[]),
@@ -351,8 +337,8 @@ mod tests {
 
     #[test]
     fn after_cycle_ignored_when_disabled() {
-        // b is after a and a is after b, but b is not enabled: no cycle.
-        let c = config(&["a"], &[("a", &[], &["b"]), ("b", &[], &["a"])]);
+        // b is after a and a is after b, but b is disabled: no cycle.
+        let c = config(&["b"], &[("a", &[], &["b"]), ("b", &[], &["a"])]);
         assert_eq!(order(&c), ["a"]);
     }
 }

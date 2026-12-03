@@ -503,9 +503,7 @@ pub(crate) mod testutil {
             fs::create_dir_all(tmp.path().join("root/home/test")).unwrap();
             let config = Config {
                 dir: tmp.path().join("cfg"),
-                profile: Profile {
-                    requires: Vec::new(),
-                },
+                profile: Profile::default(),
                 modules: BTreeMap::new(),
             };
             Self { tmp, config }
@@ -527,7 +525,6 @@ pub(crate) mod testutil {
             let dir = self.config.dir.join("modules").join(name);
             fs::create_dir_all(&dir).unwrap();
             let name = ModuleName(name.into());
-            self.config.profile.requires.push(name.clone());
             self.config.modules.entry(name.clone()).or_insert(Module {
                 name,
                 dir,
@@ -663,6 +660,29 @@ mod tests {
                 .command_lines()
                 .iter()
                 .all(|l| !l.contains("flatpak"))
+        );
+    }
+
+    #[test]
+    fn package_shared_by_modules_is_planned_once() {
+        // Self-contained modules: both list `git` (same source), so it is wanted once.
+        let mut w = World::new();
+        for m in ["dev", "shell"] {
+            w.module(m).packages.push(PackageSpec {
+                name: "git".into(),
+                source: Source::Pacman,
+            });
+        }
+        let root = w.root().display().to_string();
+        let runner = FakeRunner::new().with(format!("pacman --root {root} -Qq"), Reply::ok(""));
+        let p = plan_with(&w, &runner, None, false);
+        assert_eq!(
+            p.packages,
+            vec![PackagePlan {
+                source: Source::Pacman,
+                names: vec!["git".into()],
+                skip: None,
+            }]
         );
     }
 

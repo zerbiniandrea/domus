@@ -252,7 +252,7 @@ fn conflict_refusal_and_force() {
 #[test]
 fn session_steps_never_run_under_root() {
     let env = Env::new();
-    env.write("cfg/domus.toml", r#"requires = ["ui"]"#);
+    env.write("cfg/domus.toml", "");
     // Would fail loudly if it ran.
     env.write(
         "cfg/modules/ui/module.toml",
@@ -287,7 +287,7 @@ fn expansion_warnings_are_shown_once() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, data).unwrap();
     };
-    put("cfg/domus.toml", r#"requires = ["kitty"]"#);
+    put("cfg/domus.toml", "");
     put(
         "cfg/modules/kitty/module.toml",
         "why = \"Terminal\"\n[files]\ntrack = [\"~/.config/kitty\"]\n",

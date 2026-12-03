@@ -18,10 +18,7 @@ fn tree(files: &[(&str, &str)]) -> TempDir {
 
 /// A config with a trivial profile plus one module `m` with the given `module.toml`.
 fn single(module_toml: &str) -> TempDir {
-    tree(&[
-        ("domus.toml", "requires = [\"m\"]"),
-        ("modules/m/module.toml", module_toml),
-    ])
+    tree(&[("domus.toml", ""), ("modules/m/module.toml", module_toml)])
 }
 
 /// Load expecting an error; render it with the temp dir replaced by `[CONFIG]`.
@@ -35,7 +32,7 @@ fn load_err(tmp: &TempDir) -> String {
 #[test]
 fn happy_path_full_module() {
     let tmp = tree(&[
-        ("domus.toml", r#"requires = ["noctalia", "desktop"]"#),
+        ("domus.toml", r#"disabled = ["sddm"]"#),
         ("modules/desktop/module.toml", r#"why = "Group""#),
         ("modules/sddm/module.toml", r#"why = "Login""#),
         (
@@ -70,10 +67,9 @@ session = { script = "scripts/session.sh" }
     let config = load(tmp.path()).unwrap();
     let root = tmp.path().canonicalize().unwrap();
     assert_eq!(config.dir, root);
-    assert_eq!(
-        config.profile.requires,
-        [ModuleName("noctalia".into()), ModuleName("desktop".into())]
-    );
+    assert_eq!(config.profile.disabled, [ModuleName("sddm".into())]);
+    assert!(config.is_disabled(&ModuleName("sddm".into())));
+    assert!(!config.is_disabled(&ModuleName("desktop".into())));
     assert_eq!(config.modules.len(), 3);
 
     let desktop = &config.modules[&ModuleName("desktop".into())];
@@ -139,7 +135,7 @@ session = { script = "scripts/session.sh" }
 fn missing_modules_dir_means_no_modules() {
     let tmp = tree(&[("domus.toml", "")]);
     let config = load(tmp.path()).unwrap();
-    assert_eq!(config.profile.requires, []);
+    assert_eq!(config.profile.disabled, []);
     assert_eq!(config.modules.len(), 0);
 }
 
@@ -167,20 +163,61 @@ fn missing_profile() {
 
 #[test]
 fn profile_unknown_key() {
-    let tmp = tree(&[("domus.toml", "requires = []\nmodules = []\n")]);
+    let tmp = tree(&[("domus.toml", "disabled = []\nmodules = []\n")]);
     insta::assert_snapshot!(load_err(&tmp), @r"
     invalid [CONFIG]/domus.toml: TOML parse error at line 2, column 1
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected `requires`
+    unknown field `modules`, expected `disabled`
     ");
 }
 
 #[test]
 fn profile_empty_module_name() {
-    let tmp = tree(&[("domus.toml", r#"requires = ["a", ""]"#)]);
-    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `requires[1]`: module name must not be empty");
+    let tmp = tree(&[
+        ("domus.toml", r#"disabled = ["a", ""]"#),
+        ("modules/a/module.toml", r#"why = "x""#),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: module name must not be empty");
+}
+
+#[test]
+fn profile_requires_was_removed() {
+    let tmp = tree(&[
+        ("domus.toml", r#"requires = ["a"]"#),
+        ("modules/a/module.toml", r#"why = "x""#),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `requires` was removed from domus.toml: every module under modules/ is enabled; list exceptions in `disabled`");
+}
+
+#[test]
+fn profile_requires_was_removed_even_next_to_disabled() {
+    let tmp = tree(&[("domus.toml", "disabled = []\nrequires = []\n")]);
+    let err = load_err(&tmp);
+    assert!(err.contains("`requires` was removed"), "{err}");
+}
+
+#[test]
+fn profile_disabled_unknown_module() {
+    let tmp = tree(&[
+        ("domus.toml", r#"disabled = ["a", "nirri"]"#),
+        ("modules/a/module.toml", r#"why = "x""#),
+        ("modules/niri/module.toml", r#"why = "y""#),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: unknown module `nirri`");
+}
+
+#[test]
+fn profile_disabled_excludes_module() {
+    let tmp = tree(&[
+        ("domus.toml", r#"disabled = ["niri"]"#),
+        ("modules/a/module.toml", r#"why = "x""#),
+        ("modules/wm/niri/module.toml", r#"why = "y""#),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let order = crate::graph::resolve(&config).unwrap();
+    assert_eq!(order, [ModuleName("a".into())]);
 }
 
 #[test]
@@ -511,7 +548,7 @@ fn hidden_config_dir_itself_is_allowed() {
 #[test]
 fn after_unknown_module_is_an_error() {
     let tmp = tree(&[
-        ("domus.toml", r#"requires = ["a"]"#),
+        ("domus.toml", ""),
         (
             "modules/a/module.toml",
             "why = \"x\"\nafter = [\"b\", \"sdm\"]",
@@ -524,7 +561,7 @@ fn after_unknown_module_is_an_error() {
 #[test]
 fn after_existing_but_disabled_module_is_fine() {
     let tmp = tree(&[
-        ("domus.toml", r#"requires = ["a"]"#),
+        ("domus.toml", r#"disabled = ["sddm"]"#),
         ("modules/a/module.toml", "why = \"x\"\nafter = [\"sddm\"]"),
         ("modules/sddm/module.toml", r#"why = "y""#),
     ]);
@@ -545,7 +582,7 @@ fn error_type_is_reasonably_small() {
 #[test]
 fn loaded_config_resolves() {
     let tmp = tree(&[
-        ("domus.toml", r#"requires = ["desktop"]"#),
+        ("domus.toml", ""),
         (
             "modules/desktop/module.toml",
             "why = \"g\"\nrequires = [\"kitty\"]",

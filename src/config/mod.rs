@@ -77,6 +77,13 @@ pub enum ConfigError {
         first: PathBuf,
         second: PathBuf,
     },
+    /// `domus.toml` still has the `requires` key of the old enable model.
+    #[error(
+        "{}: `requires` was removed from domus.toml: every module under {MODULES_DIR}/ is \
+         enabled; list exceptions in `disabled`",
+        path.display()
+    )]
+    ProfileRequires { path: PathBuf },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -103,7 +110,7 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
         })?;
 
     let profile_path = dir.join(PROFILE_FILE);
-    let profile = validate::profile(&profile_path, parse_file(&profile_path)?)?;
+    let profile = validate::profile(&profile_path, parse_profile(&profile_path)?)?;
 
     let mut modules = BTreeMap::new();
     for (name, module_dir) in discover(&dir.join(MODULES_DIR))? {
@@ -113,6 +120,7 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
         modules.insert(name, module);
     }
     check_after_targets(&modules)?;
+    check_disabled(&profile_path, &profile.disabled, &modules)?;
 
     Ok(Config {
         dir,
@@ -130,6 +138,24 @@ fn parse_file<T: DeserializeOwned>(path: &Path) -> Result<T, ConfigError> {
     toml::from_str(&text).map_err(|error| ConfigError::Parse {
         path: path.to_path_buf(),
         error: Box::new(error),
+    })
+}
+
+/// Read `domus.toml`. A leftover `requires` key gets a dedicated error explaining the
+/// enable model instead of serde's generic "unknown field".
+fn parse_profile(path: &Path) -> Result<raw::RawProfile, ConfigError> {
+    parse_file(path).map_err(|err| {
+        let has_requires = fs::read_to_string(path)
+            .ok()
+            .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+            .is_some_and(|table| table.contains_key("requires"));
+        if has_requires {
+            ConfigError::ProfileRequires {
+                path: path.to_path_buf(),
+            }
+        } else {
+            err
+        }
     })
 }
 
@@ -161,6 +187,24 @@ fn check_after_targets(modules: &BTreeMap<ModuleName, Module>) -> Result<(), Con
                     message: format!("unknown module `{target}`"),
                 });
             }
+        }
+    }
+    Ok(())
+}
+
+/// Every `disabled` entry must name an existing module, to catch typos.
+fn check_disabled(
+    file: &Path,
+    disabled: &[ModuleName],
+    modules: &BTreeMap<ModuleName, Module>,
+) -> Result<(), ConfigError> {
+    for (i, name) in disabled.iter().enumerate() {
+        if !modules.contains_key(name) {
+            return Err(ConfigError::Invalid {
+                path: file.to_path_buf(),
+                key: format!("disabled[{i}]"),
+                message: format!("unknown module `{name}`"),
+            });
         }
     }
     Ok(())

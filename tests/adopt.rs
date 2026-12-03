@@ -35,10 +35,7 @@ impl Env {
     /// - `~/.zshrc` → file link whose repo copy is equal.
     fn stowed() -> Self {
         let env = Self::new();
-        env.write(
-            "cfg/domus.toml",
-            r#"requires = ["kitty", "noctalia", "zsh"]"#,
-        );
+        env.write("cfg/domus.toml", "");
         for (m, track) in [
             ("kitty", "~/.config/kitty"),
             ("noctalia", "~/.config/noctalia"),
@@ -294,7 +291,7 @@ fn selected_paths_only() {
 #[test]
 fn symlinked_parent_of_a_tracked_path_is_reported() {
     let env = Env::new();
-    env.write("cfg/domus.toml", r#"requires = ["app"]"#);
+    env.write("cfg/domus.toml", "");
     env.write(
         "cfg/modules/app/module.toml",
         "why = \"app\"\n[files]\ntrack = [\"~/.config/app\"]\n",

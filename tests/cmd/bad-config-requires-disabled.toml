@@ -1,4 +1,4 @@
-# The profile requires a module that does not exist.
+# An enabled module requires a module that domus.toml disables.
 args = "--root root plan"
 status.code = 1
 env.inherit = false

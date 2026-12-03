@@ -92,7 +92,7 @@ impl Ctx<'_> {
 pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigError> {
     let ctx = Ctx { file };
     Ok(Profile {
-        requires: ctx.module_names("requires", raw.requires)?,
+        disabled: ctx.module_names("disabled", raw.disabled)?,
     })
 }
 

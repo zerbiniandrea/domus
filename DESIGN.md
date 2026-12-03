@@ -9,7 +9,6 @@ ways. Every module says **why** it exists.
 | Concept  | What it is |
 |----------|------------|
 | Module   | One intent: `modules/<name>/module.toml` + payload (scripts, tracked file copies). |
-| Group    | A module with only `requires` (e.g. `desktop`). The machine profile (`domus.toml`) is a group too. |
 | Resource | Declarative item domus can plan/apply/diff: package, tracked file, unit. |
 | Step     | Shell hook run at a phase, for what resources can't express. |
 | State    | domus's memory: per-file hash at the last sync. |
@@ -22,7 +21,7 @@ flatpak remote).
 
 ```
 <config>/                         # --config / $DOMUS_CONFIG, default ~/dotfiles
-├── domus.toml                    # the profile
+├── domus.toml                    # the profile: which modules are off
 └── modules/
     └── noctalia/
         ├── module.toml
@@ -33,22 +32,25 @@ flatpak remote).
 ```
 
 Module identity is the folder name. Nested folders under `modules/` are allowed for
-organisation (`modules/desktop/noctalia/`); the name is still the leaf folder name and
-must be unique (duplicate → error). A module folder cannot contain another module folder.
+organisation only (`modules/desktop/noctalia/`): they carry no meaning, the name is still
+the leaf folder name and must be unique (duplicate → error). A module folder cannot contain another module folder.
 Discovery skips hidden directories (name starting with `.`) and never descends into a
 module's `files/` folder, so tracked copies may themselves be named `module.toml`.
 
 ### domus.toml
 
 ```toml
-requires = ["base", "desktop", "dev"]
+disabled = ["niri"]   # optional; every other module under modules/ is enabled
 ```
+
+An empty file is a valid profile. `disabled` entries must name existing modules (typo →
+error). The old `requires` key is rejected with an explanation.
 
 ### module.toml
 
 ```toml
 why = "Shell: bar, notifications, launcher, theming"   # required, non-empty
-requires = ["hyprland"]          # pulls these modules in (transitively)
+requires = ["hyprland"]          # must exist and be enabled; runs before this module
 after = ["sddm"]                 # ordering only, if that module is enabled
 
 packages = [
@@ -76,18 +78,29 @@ with `~/` or `/`.
 
 ## Resolution
 
-- Enabled set = profile `requires`, closed transitively over each module's `requires`.
-  Unknown module name → error naming who required it.
+- Enabled set = every module under `modules/` minus the profile's `disabled`. A `disabled`
+  entry naming no module → config error.
+- A module's `requires` enables nothing. Each entry must name an existing module (unknown →
+  error naming who required it, checked for disabled modules too) that is enabled
+  (`module `hyprland` requires `kitty`, which is disabled in domus.toml`, checked for
+  enabled modules only), and that module runs before this one in each phase.
 - An `after` naming a module that doesn't exist at all → config error (catches typos).
 - Order = topological sort over edges from `requires` and `after` (an `after` pointing to a
-  module that isn't enabled is ignored). Ties broken by name (deterministic). Cycle → error
-  listing the cycle.
+  disabled module is ignored). Ties broken by name (deterministic). Cycle → error listing
+  the cycle.
+
+Guideline: **modules are self-contained.** List every package a module needs, even if
+another module lists it too (the desired set is a union, so a shared package is installed
+once). Use `requires` only when a module needs another module's files, steps or setup
+(e.g. a repo enabled in its `prepare` step), never just to share packages. Folders under
+`modules/` only organise.
 
 ## Resources
 
 ### Packages
-Desired set = union over enabled modules, per source. Same name declared with different
-sources → error naming both modules. Milestone 1 **only installs** missing packages
+Desired set = union over enabled modules, per source; the same package listed by several
+modules with the same source is wanted once (the intended pattern, see the guideline
+above). Same name declared with different sources → error naming both modules. Milestone 1 **only installs** missing packages
 (no removal). Backends:
 
 | Source  | Installed list                           | Install |

@@ -33,10 +33,11 @@ cargo install --path .
         └── module.toml
 ```
 
-`domus.toml` (the machine profile):
+Every module under `modules/` is enabled. `domus.toml` (the machine profile) only lists
+the exceptions, and may be empty:
 
 ```toml
-requires = ["kitty", "earlyoom"]
+disabled = ["niri"]   # optional
 ```
 
 `modules/kitty/module.toml`:
