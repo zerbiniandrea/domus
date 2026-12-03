@@ -1,4 +1,5 @@
-//! Package backends: pacman, AUR (paru) and flatpak, plus the desired-set computation.
+//! Package backends: pacman, AUR (through the configured helper) and flatpak, the
+//! desired-set computation, and bootstrapping the AUR helper.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -66,15 +67,17 @@ pub trait PackageBackend {
     }
 }
 
-/// The backend for `source`.
+/// The backend for `source`. `aur_helper` (`aur_helper` in domus.toml) is only used by
+/// the AUR backend, to install.
 pub fn package_backend<'a>(
     source: Source,
     runner: &'a dyn CommandRunner,
     target: &'a Target,
+    aur_helper: Option<&'a str>,
 ) -> Box<dyn PackageBackend + 'a> {
     match source {
         Source::Pacman => Box::new(Pacman::new(runner, target)),
-        Source::Aur => Box::new(Aur::new(runner, target)),
+        Source::Aur => Box::new(Aur::new(runner, target, aur_helper)),
         Source::Flatpak => Box::new(Flatpak::new(runner, target)),
     }
 }
@@ -120,19 +123,25 @@ impl PackageBackend for Pacman<'_> {
     }
 }
 
-/// AUR packages via `paru`. Foreign packages are in the pacman database, so the installed
-/// list comes from `pacman -Qq` (`pacman --root <root> -Qq` for another root).
-/// Install: `paru -S --needed <names>`; refused for a non-`/` root.
+/// AUR packages via the configured helper. Foreign packages are in the pacman database, so
+/// the installed list comes from `pacman -Qq` (`pacman --root <root> -Qq` for another root)
+/// and needs no helper. Install: `<helper> -S --needed <names>` (pacman syntax, which paru,
+/// yay and pikaur all accept); refused for a non-`/` root or without a helper.
 #[derive(Clone, Copy)]
 pub struct Aur<'a> {
     runner: &'a dyn CommandRunner,
     target: &'a Target,
+    helper: Option<&'a str>,
 }
 
 impl<'a> Aur<'a> {
-    /// An AUR backend operating on `target`.
-    pub fn new(runner: &'a dyn CommandRunner, target: &'a Target) -> Self {
-        Self { runner, target }
+    /// An AUR backend operating on `target`, installing with `helper`.
+    pub fn new(runner: &'a dyn CommandRunner, target: &'a Target, helper: Option<&'a str>) -> Self {
+        Self {
+            runner,
+            target,
+            helper,
+        }
     }
 }
 
@@ -155,9 +164,54 @@ impl PackageBackend for Aur<'_> {
                 root: self.target.root.clone(),
             });
         }
-        let cmd = Cmd::new("paru").args(["-S", "--needed"]).args(names);
+        let helper = self.helper.ok_or(BackendError::NoAurHelper)?;
+        let cmd = Cmd::new(helper).args(["-S", "--needed"]).args(names);
         checked_interactive(self.runner, &cmd)
     }
+}
+
+/// Packages needed to build an AUR package with `makepkg`.
+pub const AUR_BUILD_DEPS: [&str; 2] = ["git", "base-devel"];
+
+/// Builds and installs the AUR helper `helper` from the AUR, on the live system:
+/// `sudo pacman -S --needed git base-devel`, then in a fresh temporary directory
+/// `git clone https://aur.archlinux.org/<helper>.git` and `makepkg -si` in the clone. All
+/// attached to the terminal, so pacman and makepkg can prompt. The temporary directory is
+/// removed afterwards, also when a command failed.
+pub fn bootstrap_aur_helper(
+    runner: &dyn CommandRunner,
+    target: &Target,
+    helper: &str,
+) -> Result<(), BackendError> {
+    if !target.is_live_system() {
+        return Err(BackendError::UnsupportedRoot {
+            message: "AUR installs need the live system",
+            root: target.root.clone(),
+        });
+    }
+    let deps = Cmd::new("sudo")
+        .args(["pacman", "-S", "--needed"])
+        .args(AUR_BUILD_DEPS);
+    checked_interactive(runner, &deps)?;
+
+    let tmp = tempfile::Builder::new()
+        .prefix("domus-aur-")
+        .tempdir()
+        .map_err(|source| BackendError::TempDir { source })?;
+    let clone_dir = tmp.path().join(helper);
+    let clone = Cmd::new("git")
+        .arg("clone")
+        .arg(format!("https://aur.archlinux.org/{helper}.git"))
+        .arg(&clone_dir);
+    checked_interactive(runner, &clone)?;
+    let build = Cmd::new("makepkg").arg("-si").current_dir(&clone_dir);
+    checked_interactive(runner, &build)?;
+
+    let path = tmp.path().to_path_buf();
+    if let Err(e) = tmp.close() {
+        tracing::warn!("cannot remove {}: {e}", path.display());
+    }
+    Ok(())
 }
 
 /// Flatpak applications from flathub, installed per user.
@@ -366,7 +420,7 @@ mod tests {
     fn aur_live_commands() {
         let target = live();
         let fake = FakeRunner::new().with("pacman -Qq", Reply::ok("paru-bin\n"));
-        let aur = Aur::new(&fake, &target);
+        let aur = Aur::new(&fake, &target, Some("paru"));
         assert_eq!(aur.source(), Source::Aur);
         assert_eq!(aur.installed().unwrap(), set(&["paru-bin"]));
         aur.install(&names(&["visual-studio-code-bin"])).unwrap();
@@ -378,10 +432,99 @@ mod tests {
     }
 
     #[test]
+    fn aur_installs_with_the_configured_helper() {
+        let target = live();
+        let fake = FakeRunner::new();
+        let aur = package_backend(Source::Aur, &fake, &target, Some("yay"));
+        aur.install(&names(&["a", "b"])).unwrap();
+        assert_eq!(fake.command_lines(), ["yay -S --needed a b"]);
+    }
+
+    #[test]
+    fn aur_without_helper_queries_but_refuses_install() {
+        let target = live();
+        let fake = FakeRunner::new();
+        let aur = Aur::new(&fake, &target, None);
+        aur.installed().unwrap();
+        assert_eq!(
+            aur.install(&names(&["x"])).unwrap_err().to_string(),
+            "no AUR helper configured: set `aur_helper` in domus.toml"
+        );
+        assert_eq!(fake.command_lines(), ["pacman -Qq"]);
+    }
+
+    /// The temporary directory the bootstrap cloned into, from the `git clone` call.
+    fn clone_dir(fake: &FakeRunner) -> PathBuf {
+        let clone = fake
+            .invocations()
+            .into_iter()
+            .find(|i| i.cmd.program == "git")
+            .unwrap();
+        PathBuf::from(clone.cmd.args.last().unwrap())
+    }
+
+    #[test]
+    fn bootstrap_builds_the_helper_in_a_temp_dir() {
+        let target = live();
+        let fake = FakeRunner::new();
+        bootstrap_aur_helper(&fake, &target, "yay").unwrap();
+        let dir = clone_dir(&fake);
+        assert!(dir.ends_with("yay"));
+        let lines = fake.command_lines();
+        assert_eq!(
+            lines,
+            [
+                "sudo pacman -S --needed git base-devel".to_owned(),
+                format!(
+                    "git clone https://aur.archlinux.org/yay.git {}",
+                    dir.display()
+                ),
+                "makepkg -si".to_owned(),
+            ]
+        );
+        let calls = fake.invocations();
+        assert!(calls.iter().all(|c| c.interactive));
+        assert_eq!(calls[2].cmd.cwd.as_deref(), Some(dir.as_path()));
+        assert!(!dir.parent().unwrap().exists(), "temp dir left behind");
+    }
+
+    #[test]
+    fn bootstrap_failure_removes_the_temp_dir() {
+        let target = live();
+        let fake = FakeRunner::new().with("makepkg -si", Reply::exit(1, "", ""));
+        let err = bootstrap_aur_helper(&fake, &target, "paru").unwrap_err();
+        assert_eq!(err.to_string(), "`makepkg -si` failed (exit code 1)");
+        assert!(!clone_dir(&fake).parent().unwrap().exists());
+    }
+
+    #[test]
+    fn bootstrap_stops_when_build_deps_fail() {
+        let target = live();
+        let fake = FakeRunner::new().with(
+            "sudo pacman -S --needed git base-devel",
+            Reply::exit(1, "", ""),
+        );
+        assert!(bootstrap_aur_helper(&fake, &target, "paru").is_err());
+        assert_eq!(fake.command_lines().len(), 1);
+    }
+
+    #[test]
+    fn bootstrap_refused_under_root() {
+        let target = chroot();
+        let fake = FakeRunner::new();
+        let err = bootstrap_aur_helper(&fake, &target, "paru").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "AUR installs need the live system (target root: /mnt)"
+        );
+        assert_eq!(fake.command_lines(), Vec::<String>::new());
+    }
+
+    #[test]
     fn aur_root_queries_but_refuses_install() {
         let target = chroot();
         let fake = FakeRunner::new();
-        let aur = Aur::new(&fake, &target);
+        let aur = Aur::new(&fake, &target, Some("paru"));
         aur.installed().unwrap();
         let err = aur.install(&names(&["x"])).unwrap_err();
         assert_eq!(
@@ -440,7 +583,7 @@ mod tests {
     fn missing_diffs_against_installed() {
         let target = live();
         let fake = FakeRunner::new().with("pacman -Qq", Reply::ok("git\nvim\n"));
-        let pacman = package_backend(Source::Pacman, &fake, &target);
+        let pacman = package_backend(Source::Pacman, &fake, &target, None);
         let missing = pacman.missing(&set(&["htop", "git", "base"])).unwrap();
         assert_eq!(missing, names(&["base", "htop"]));
         assert_eq!(
@@ -454,7 +597,7 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new();
         for source in [Source::Pacman, Source::Aur, Source::Flatpak] {
-            let backend = package_backend(source, &fake, &target);
+            let backend = package_backend(source, &fake, &target, Some("paru"));
             assert_eq!(backend.source(), source);
             backend.install(&[]).unwrap();
         }

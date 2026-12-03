@@ -127,9 +127,31 @@ impl Ctx<'_> {
 /// Validate `domus.toml`.
 pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigError> {
     let ctx = Ctx { file };
+    let aur_helper = raw
+        .aur_helper
+        .map(|helper| {
+            if is_plain_command(&helper) {
+                Ok(helper)
+            } else {
+                Err(ctx.invalid(
+                    "aur_helper",
+                    format!(
+                        "{helper:?} must be a plain command name (no spaces or slashes), \
+                         e.g. \"paru\" or \"yay\""
+                    ),
+                ))
+            }
+        })
+        .transpose()?;
     Ok(Profile {
         disabled: ctx.module_names("disabled", raw.disabled)?,
+        aur_helper,
     })
+}
+
+/// A command name looked up in `PATH`: non-empty, no whitespace, no `/`, not an option.
+fn is_plain_command(s: &str) -> bool {
+    !is_blank_or_spaced(s) && !s.contains('/') && !s.starts_with('-')
 }
 
 /// Validate a `module.toml` found in `dir` (absolute).

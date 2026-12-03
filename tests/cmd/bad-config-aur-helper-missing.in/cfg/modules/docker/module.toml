@@ -1,0 +1,5 @@
+description = "Containers"
+
+[packages]
+pacman = ["docker"]
+aur = ["lazydocker-bin"]

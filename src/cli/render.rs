@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use crate::apply::Applied;
 use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
-use crate::model::{Step, UnitScope};
-use crate::plan::{FileAction, FilePlan, Plan, StepPlan, Summary, UnitAction};
+use crate::model::{Source, Step, UnitScope};
+use crate::plan::{FileAction, FilePlan, PackagePlan, Plan, StepPlan, Summary, UnitAction};
 
 /// How to render.
 #[derive(Debug, Clone, Copy, Default)]
@@ -104,18 +104,25 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
 
     steps(&mut o, "prepare", &plan.prepare);
 
-    if !plan.packages.is_empty() {
+    if !plan.packages.is_empty() || plan.aur_bootstrap.is_some() {
         o.header("packages");
-        for p in &plan.packages {
-            let names = p.names.join(" ");
-            match &p.skip {
-                None => o.item("+", Paint::Green, &format!("{}: {names}", p.source)),
-                Some(reason) => o.item(
-                    "-",
-                    Paint::Dim,
-                    &format!("{}: {names} (skipped: {reason})", p.source),
-                ),
+        // In execution order: pacman, the AUR helper build, then the other sources.
+        let (pacman, others): (Vec<_>, Vec<_>) = plan
+            .packages
+            .iter()
+            .partition(|p| p.source == Source::Pacman);
+        for p in pacman {
+            package_item(&mut o, p);
+        }
+        if let Some(b) = &plan.aur_bootstrap {
+            let what = format!("aur: build {} from the AUR", b.helper);
+            match &b.skip {
+                None => o.item("+", Paint::Green, &format!("{what} (not installed)")),
+                Some(reason) => o.item("-", Paint::Dim, &format!("{what} (skipped: {reason})")),
             }
+        }
+        for p in others {
+            package_item(&mut o, p);
         }
     }
 
@@ -165,6 +172,18 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
     let text = summary_line(&summary);
     o.line(&text);
     o.buf
+}
+
+fn package_item(o: &mut Out, p: &PackagePlan) {
+    let names = p.names.join(" ");
+    match &p.skip {
+        None => o.item("+", Paint::Green, &format!("{}: {names}", p.source)),
+        Some(reason) => o.item(
+            "-",
+            Paint::Dim,
+            &format!("{}: {names} (skipped: {reason})", p.source),
+        ),
+    }
 }
 
 fn scope_name(scope: UnitScope) -> &'static str {
@@ -289,6 +308,9 @@ pub fn summary_line(s: &Summary) -> String {
             plural(s.packages, "package", "packages")
         ));
     }
+    if s.aur_helper {
+        work.push("build the AUR helper".to_owned());
+    }
     if s.writes > 0 {
         work.push(format!("write {}", plural(s.writes, "file", "files")));
     }
@@ -328,16 +350,21 @@ pub fn summary_line(s: &Summary) -> String {
 
 /// One line: what `apply` did.
 pub fn applied_line(a: &Applied) -> String {
-    let parts: Vec<String> = [
-        (a.packages, "package installed", "packages installed"),
-        (a.files, "file written", "files written"),
-        (a.units, "unit enabled", "units enabled"),
-        (a.steps, "step run", "steps run"),
-    ]
-    .into_iter()
-    .filter(|(n, ..)| *n > 0)
-    .map(|(n, one, many)| plural(n, one, many))
-    .collect();
+    let helper = a.aur_helper.then(|| "AUR helper built".to_owned());
+    let parts: Vec<String> = helper
+        .into_iter()
+        .chain(
+            [
+                (a.packages, "package installed", "packages installed"),
+                (a.files, "file written", "files written"),
+                (a.units, "unit enabled", "units enabled"),
+                (a.steps, "step run", "steps run"),
+            ]
+            .into_iter()
+            .filter(|(n, ..)| *n > 0)
+            .map(|(n, one, many)| plural(n, one, many)),
+        )
+        .collect();
     if parts.is_empty() {
         "Done.".to_owned()
     } else {
@@ -387,6 +414,7 @@ mod tests {
         assert_eq!(summary_line(&Summary::default()), "Nothing to do.");
         let s = Summary {
             packages: 2,
+            aur_helper: true,
             writes: 1,
             units: 1,
             steps: 3,
@@ -397,10 +425,69 @@ mod tests {
         };
         assert_eq!(
             summary_line(&s),
-            "Plan: install 2 packages, write 1 file, enable 1 unit, run 3 steps; \
+            "Plan: install 2 packages, build the AUR helper, write 1 file, enable 1 unit, \
+             run 3 steps; \
              1 conflict (apply refuses; --force keeps the repo side), 2 files changed live, \
              1 skipped."
         );
+    }
+
+    #[test]
+    fn packages_in_execution_order_with_aur_helper_build() {
+        use crate::model::Source;
+        use crate::plan::{AurBootstrap, PackagePlan};
+        let package = |source, names: &[&str]| PackagePlan {
+            source,
+            names: names.iter().map(|n| (*n).to_owned()).collect(),
+            skip: None,
+        };
+        let mut p = Plan {
+            packages: vec![
+                package(Source::Pacman, &["git"]),
+                package(Source::Aur, &["visual-studio-code-bin", "zen-browser-bin"]),
+                package(Source::Flatpak, &["org.gimp.GIMP"]),
+            ],
+            aur_bootstrap: Some(AurBootstrap {
+                helper: "paru".into(),
+                skip: None,
+            }),
+            ..Plan::default()
+        };
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        packages
+          + pacman: git
+          + aur: build paru from the AUR (not installed)
+          + aur: visual-studio-code-bin zen-browser-bin
+          + flatpak: org.gimp.GIMP
+
+        Plan: install 4 packages, build the AUR helper.
+        ");
+
+        p.packages.remove(0);
+        p.packages.truncate(1);
+        p.packages[0].skip = Some("AUR installs need the live system (--root /mnt)".into());
+        p.aur_bootstrap.as_mut().unwrap().skip = p.packages[0].skip.clone();
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        packages
+          - aur: build paru from the AUR (skipped: AUR installs need the live system (--root /mnt))
+          - aur: visual-studio-code-bin zen-browser-bin (skipped: AUR installs need the live system (--root /mnt))
+
+        Nothing to do; 3 skipped.
+        ");
+    }
+
+    #[test]
+    fn applied_wording() {
+        let a = Applied {
+            packages: 2,
+            aur_helper: true,
+            ..Applied::default()
+        };
+        assert_eq!(
+            applied_line(&a),
+            "Done: AUR helper built, 2 packages installed."
+        );
+        assert_eq!(applied_line(&Applied::default()), "Done.");
     }
 
     #[test]

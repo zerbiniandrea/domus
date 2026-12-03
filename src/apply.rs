@@ -9,11 +9,12 @@ use std::io::Write;
 use anyhow::{Context as _, Result, bail};
 
 use crate::backend::{
-    CommandRunner, StepContext, StepOutcome, Systemctl, UnitBackend, package_backend, run_step,
+    CommandRunner, StepContext, StepOutcome, Systemctl, UnitBackend, bootstrap_aur_helper,
+    package_backend, run_step,
 };
 use crate::files::{Privileged, Side, State, write_live};
-use crate::model::{Config, Target, UnitScope};
-use crate::plan::{FileAction, Plan, StepPlan, UnitAction};
+use crate::model::{Config, Source, Target, UnitScope};
+use crate::plan::{AurBootstrap, FileAction, PackagePlan, Plan, StepPlan, UnitAction};
 
 /// What [`execute`] needs besides the plan and the state.
 #[derive(Clone)]
@@ -35,6 +36,8 @@ pub struct ApplyContext<'a> {
 pub struct Applied {
     /// Packages installed.
     pub packages: usize,
+    /// Whether the AUR helper was built.
+    pub aur_helper: bool,
     /// Files written.
     pub files: usize,
     /// Units enabled.
@@ -112,18 +115,45 @@ impl Run<'_, '_> {
         self.steps(&plan.session)
     }
 
+    /// pacman installs, then the AUR helper bootstrap, then AUR and flatpak installs.
     fn packages(&mut self, plan: &Plan) -> Result<()> {
-        for p in plan.packages.iter().filter(|p| p.skip.is_none()) {
-            self.say(format_args!(
-                "==> installing {} packages: {}",
-                p.source,
-                p.names.join(" ")
-            ))?;
-            package_backend(p.source, self.ctx.runner, self.ctx.target)
-                .install(&p.names)
-                .with_context(|| format!("cannot install {} packages", p.source))?;
-            self.applied.packages += p.names.len();
+        let (pacman, others): (Vec<_>, Vec<_>) = plan
+            .packages
+            .iter()
+            .filter(|p| p.skip.is_none())
+            .partition(|p| p.source == Source::Pacman);
+        for p in pacman {
+            self.install(p)?;
         }
+        // Skipped like the AUR packages it is for (non-`/` root): nothing to say.
+        if let Some(b) = plan.aur_bootstrap.as_ref().filter(|b| b.skip.is_none()) {
+            self.aur_bootstrap(b)?;
+        }
+        for p in others {
+            self.install(p)?;
+        }
+        Ok(())
+    }
+
+    fn install(&mut self, p: &PackagePlan) -> Result<()> {
+        self.say(format_args!(
+            "==> installing {} packages: {}",
+            p.source,
+            p.names.join(" ")
+        ))?;
+        let helper = self.ctx.config.profile.aur_helper.as_deref();
+        package_backend(p.source, self.ctx.runner, self.ctx.target, helper)
+            .install(&p.names)
+            .with_context(|| format!("cannot install {} packages", p.source))?;
+        self.applied.packages += p.names.len();
+        Ok(())
+    }
+
+    fn aur_bootstrap(&mut self, b: &AurBootstrap) -> Result<()> {
+        self.say(format_args!("==> building {} from the AUR", b.helper))?;
+        bootstrap_aur_helper(self.ctx.runner, self.ctx.target, &b.helper)
+            .with_context(|| format!("cannot build the AUR helper `{}`", b.helper))?;
+        self.applied.aur_helper = true;
         Ok(())
     }
 
@@ -221,7 +251,7 @@ mod tests {
     use super::*;
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{FileContent, read_live};
-    use crate::model::{ModuleName, PackageSpec, Phase, Source, TrackedPath, UnitSpec};
+    use crate::model::{ModuleName, PackageSpec, Phase, TrackedPath, UnitSpec};
     use crate::plan::testutil::{NoPrivileged, World, step, track_home};
     use crate::plan::{PlanInput, build};
     use std::fs;
@@ -543,6 +573,7 @@ mod tests {
             applied,
             Applied {
                 packages: 1,
+                aur_helper: false,
                 files: 1,
                 units: 2,
                 steps: 3
@@ -568,6 +599,152 @@ mod tests {
         let phases: Vec<&str> = o.out.lines().collect();
         assert_eq!(phases.len(), 7, "{}", o.out);
         assert!(phases[2].contains("writing ~/.config/b"));
+    }
+
+    /// Module `m` with pacman `p`, AUR `a` and flatpak `org.app`, none installed.
+    fn packages_world(helper: &str) -> World {
+        let mut w = World::new();
+        w.config.profile.aur_helper = Some(helper.into());
+        let m = w.module("m");
+        for (name, source) in [
+            ("org.app", Source::Flatpak),
+            ("a", Source::Aur),
+            ("p", Source::Pacman),
+        ] {
+            m.packages.push(PackageSpec {
+                name: name.into(),
+                source,
+            });
+        }
+        w
+    }
+
+    /// Plans and applies `w` against the live system (`/`); only fake commands run.
+    fn plan_and_apply_live(w: &World, runner: &FakeRunner) -> Outcome {
+        let target = Target {
+            root: "/".into(),
+            home: w.target().home,
+        };
+        let mut state = State::default();
+        let plan = build(&PlanInput {
+            config: &w.config,
+            order: &w.order(),
+            target: &target,
+            state: &state,
+            runner,
+            privileged: &NoPrivileged::default(),
+            wayland_display: None,
+            force: false,
+        })
+        .unwrap();
+        let privileged = NoPrivileged::default();
+        let mut out = Vec::new();
+        let result = execute(
+            &plan,
+            &ApplyContext {
+                config: &w.config,
+                target: &target,
+                runner,
+                privileged: &privileged,
+                wayland_display: None,
+            },
+            &mut state,
+            &mut out,
+        );
+        Outcome {
+            result,
+            out: String::from_utf8(out).unwrap(),
+            state,
+        }
+    }
+
+    fn interactive_lines(runner: &FakeRunner) -> Vec<String> {
+        runner
+            .invocations()
+            .into_iter()
+            .filter(|i| i.interactive)
+            .map(|i| i.cmd.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn packages_order_pacman_bootstrap_aur_flatpak() {
+        let w = packages_world("paru");
+        let runner = FakeRunner::new().without_program("paru");
+        let o = plan_and_apply_live(&w, &runner);
+        let applied = o.result.unwrap();
+        assert_eq!(applied.packages, 3);
+        assert!(applied.aur_helper);
+        let lines = interactive_lines(&runner);
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert_eq!(lines[0], "sudo pacman -S --needed p");
+        assert_eq!(lines[1], "sudo pacman -S --needed git base-devel");
+        assert!(
+            lines[2].starts_with("git clone https://aur.archlinux.org/paru.git /"),
+            "{}",
+            lines[2]
+        );
+        assert_eq!(lines[3], "makepkg -si");
+        assert_eq!(lines[4], "paru -S --needed a");
+        assert_eq!(lines[5], "flatpak install --user -y flathub org.app");
+        let said: Vec<&str> = o.out.lines().collect();
+        assert_eq!(
+            said,
+            [
+                "==> installing pacman packages: p",
+                "==> building paru from the AUR",
+                "==> installing aur packages: a",
+                "==> installing flatpak packages: org.app",
+            ]
+        );
+        assert!(o.state.is_empty());
+    }
+
+    #[test]
+    fn helper_on_path_is_not_built_and_custom_helper_installs() {
+        let w = packages_world("yay");
+        let runner = FakeRunner::new();
+        let o = plan_and_apply_live(&w, &runner);
+        assert!(!o.result.unwrap().aur_helper);
+        assert_eq!(
+            interactive_lines(&runner),
+            [
+                "sudo pacman -S --needed p",
+                "yay -S --needed a",
+                "flatpak install --user -y flathub org.app",
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_bootstrap_stops_before_aur_installs() {
+        let w = packages_world("paru");
+        let runner = FakeRunner::new()
+            .without_program("paru")
+            .with("makepkg -si", Reply::exit(1, "", ""));
+        let o = plan_and_apply_live(&w, &runner);
+        let err = format!("{:#}", o.result.unwrap_err());
+        assert_eq!(
+            err,
+            "cannot build the AUR helper `paru`: `makepkg -si` failed (exit code 1)"
+        );
+        assert_eq!(interactive_lines(&runner).last().unwrap(), "makepkg -si");
+    }
+
+    #[test]
+    fn bootstrap_skipped_under_root() {
+        let w = packages_world("paru");
+        let root = w.root().display().to_string();
+        let runner = FakeRunner::new().without_program("paru");
+        let o = plan_and_apply(&w, &runner, false);
+        let applied = o.result.unwrap();
+        assert!(!applied.aur_helper);
+        assert_eq!(applied.packages, 1);
+        assert_eq!(
+            interactive_lines(&runner),
+            [format!("pacman --root {root} -S --needed p")]
+        );
+        assert_eq!(o.out, "==> installing pacman packages: p\n");
     }
 
     #[test]

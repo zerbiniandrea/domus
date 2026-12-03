@@ -13,6 +13,7 @@ use serde::de::{self, Deserializer, MapAccess, Visitor};
 pub(super) struct RawProfile {
     #[serde(default)]
     pub(super) disabled: Vec<String>,
+    pub(super) aur_helper: Option<String>,
 }
 
 /// `module.toml`.

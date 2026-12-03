@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::error::BackendError;
@@ -165,6 +165,10 @@ pub trait CommandRunner {
     /// Runs `cmd` attached to domus's terminal (stdin, stdout and stderr inherited), for
     /// installs and steps that may prompt. A non-zero exit is *not* an error here.
     fn interactive(&self, cmd: &Cmd) -> Result<CmdStatus, BackendError>;
+
+    /// Whether `program` (a plain command name) is an executable file in one of `PATH`'s
+    /// directories, like `command -v` but without running a shell.
+    fn has_program(&self, program: &str) -> bool;
 }
 
 /// The real [`CommandRunner`], spawning processes.
@@ -203,6 +207,23 @@ impl CommandRunner for ProcessRunner {
             })?;
         Ok(status.into())
     }
+
+    fn has_program(&self, program: &str) -> bool {
+        let found = std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .any(|dir| is_executable_file(&dir.join(program)))
+        });
+        tracing::debug!(program, found, "looked up in PATH");
+        found
+    }
+}
+
+/// A regular file (following symlinks) with an execute bit set.
+fn is_executable_file(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// A scripted answer for [`FakeRunner`].
@@ -247,10 +268,13 @@ pub struct Invocation {
 
 /// A [`CommandRunner`] for tests: records every call and answers from a script keyed by the
 /// rendered command line ([`Cmd`]'s `Display`). Unscripted commands succeed with no output.
+/// Every program is on `PATH` except those given to [`FakeRunner::without_program`].
 #[derive(Debug, Default)]
 pub struct FakeRunner {
     replies: Vec<(String, Reply)>,
+    missing_programs: Vec<String>,
     calls: RefCell<Vec<Invocation>>,
+    lookups: RefCell<Vec<String>>,
 }
 
 impl FakeRunner {
@@ -265,6 +289,18 @@ impl FakeRunner {
     pub fn with(mut self, command_line: impl Into<String>, reply: Reply) -> Self {
         self.replies.push((command_line.into(), reply));
         self
+    }
+
+    /// Makes [`CommandRunner::has_program`] report `program` as not on `PATH`.
+    #[must_use]
+    pub fn without_program(mut self, program: impl Into<String>) -> Self {
+        self.missing_programs.push(program.into());
+        self
+    }
+
+    /// Every program looked up with [`CommandRunner::has_program`] so far, in order.
+    pub fn lookups(&self) -> Vec<String> {
+        self.lookups.borrow().clone()
     }
 
     /// Every call so far, in order.
@@ -307,6 +343,11 @@ impl CommandRunner for FakeRunner {
 
     fn interactive(&self, cmd: &Cmd) -> Result<CmdStatus, BackendError> {
         Ok(self.answer(cmd, true).status)
+    }
+
+    fn has_program(&self, program: &str) -> bool {
+        self.lookups.borrow_mut().push(program.to_owned());
+        !self.missing_programs.iter().any(|p| p == program)
     }
 }
 
@@ -381,6 +422,20 @@ mod tests {
         assert_eq!(out.stdout, "val");
         assert_eq!(out.stderr, "e");
         assert_eq!(out.status.code, Some(4));
+    }
+
+    #[test]
+    fn process_runner_finds_programs_in_path() {
+        assert!(ProcessRunner.has_program("sh"));
+        assert!(!ProcessRunner.has_program("domus-definitely-not-a-program"));
+    }
+
+    #[test]
+    fn fake_runner_programs() {
+        let fake = FakeRunner::new().without_program("paru");
+        assert!(fake.has_program("yay"));
+        assert!(!fake.has_program("paru"));
+        assert_eq!(fake.lookups(), ["yay", "paru"]);
     }
 
     #[test]

@@ -1,0 +1,6 @@
+# Enabled modules list AUR packages but domus.toml sets no `aur_helper`.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

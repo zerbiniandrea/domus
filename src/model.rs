@@ -66,7 +66,7 @@ impl fmt::Display for TrackedPath {
 /// Execution phases, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Phase {
-    /// Steps that must run before package installs (repos, AUR helper).
+    /// Steps that must run before package installs (repos, flatpak remotes).
     Prepare,
     Packages,
     Files,
@@ -145,6 +145,9 @@ pub struct Module {
 pub struct Profile {
     /// Modules turned off on this machine; each names an existing module.
     pub disabled: Vec<ModuleName>,
+    /// The AUR helper command (`paru`, `yay`, …); required when an enabled module lists
+    /// AUR packages.
+    pub aur_helper: Option<String>,
 }
 
 /// Everything loaded from a config directory.

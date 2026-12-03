@@ -14,8 +14,9 @@ ways. Every module has a `description` saying why it exists.
 | State    | domus's memory: per-file hash at the last sync. |
 
 Phases, in order: `prepare → packages → files → system → units → session`. `prepare`
-holds steps that packages depend on (enable a repo, bootstrap the AUR helper, add a
-flatpak remote).
+holds steps that packages depend on (enable a repo, add a flatpak remote). Within
+`packages`: pacman installs → AUR helper bootstrap (when needed) → AUR installs → flatpak
+installs.
 
 ## Config layout
 
@@ -40,11 +41,19 @@ module's `files/` folder, so tracked copies may themselves be named `module.toml
 ### domus.toml
 
 ```toml
-disabled = ["niri"]   # optional; every other module under modules/ is enabled
+disabled = ["niri"]     # optional; every other module under modules/ is enabled
+aur_helper = "paru"     # needed when an enabled module lists AUR packages
 ```
 
 An empty file is a valid profile. `disabled` entries must name existing modules (typo →
 error). The old `requires` key is rejected with an explanation.
+
+`aur_helper` is the command used for AUR installs: a plain command name (non-empty, no
+whitespace or `/`, not starting with `-`). It is optional, but there is no default: if any
+enabled module lists `[packages] aur = [...]` and it is unset, loading fails naming those
+modules (``modules `docker`, `toolchains` list AUR packages: set `aur_helper` in
+domus.toml (e.g. "paru" or "yay")``). It must accept pacman syntax (`-S --needed`), as paru, yay and
+pikaur do; helpers with another syntax are not supported yet.
 
 ### module.toml
 
@@ -110,12 +119,25 @@ above). Same name declared with different sources → error naming both modules.
 | Source  | Installed list                           | Install |
 |---------|------------------------------------------|---------|
 | pacman  | `pacman -Qq`                             | `sudo pacman -S --needed <names>` |
-| aur     | `pacman -Qq` (foreign pkgs are in the db) | `paru -S --needed <names>` |
+| aur     | `pacman -Qq` (foreign pkgs are in the db) | `<aur_helper> -S --needed <names>` |
 | flatpak | `flatpak list --app --columns=application` | `flatpak install --user -y flathub <ids>` |
 
 Interactive prompts are left to the tools (no `--noconfirm`).
 With a non-`/` root, AUR and flatpak packages cannot be installed: `plan` lists them as
 skipped (flatpak is not even queried) instead of failing.
+
+**AUR helper bootstrap.** When AUR packages are to be installed (some are missing) and
+`aur_helper` is not an executable in `PATH`, the packages phase first builds it from the
+AUR. `plan` shows `aur: build paru from the AUR (not installed)` between the pacman and
+AUR items, and it counts as a change (exit 2). `apply` runs, attached to the terminal:
+`sudo pacman -S --needed git base-devel`, then in a fresh temporary directory
+`git clone https://aur.archlinux.org/<aur_helper>.git` and `makepkg -si` inside the
+clone; the temporary directory is removed afterwards, also on failure. A failure stops
+apply before the AUR installs. The helper is looked up only when AUR packages are missing:
+a run that would not use it does not build it (a removed helper is rebuilt by the next
+apply that needs it), and a fully installed system stays at exit 0. With a non-`/` root
+the host's `PATH` says nothing about the target, so it is not checked: the build is listed
+as skipped, like the AUR packages.
 
 ### Tracked files
 - Path mapping: `~/x` ↔ `files/home/x`, `/x` ↔ `files/root/x`. Live path = `<root>` +
@@ -189,7 +211,8 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   units are not listed. Unified diffs are shown only with `--diff` (or `-v`); by default
   just paths, a short description and a summary line. Exit 2 when there are packages to
   install, files to write, units to enable or conflicts; steps (which run on every apply)
-  and live-changed files (which apply leaves alone) do not count as changes.
+  and live-changed files (which apply leaves alone) do not count as changes; building the
+  AUR helper does.
 - `domus apply [--yes] [--force] [--diff]` — renders the plan; refuses (exit 1) if there
   are conflicts, unless `--force`, which writes the repo side over them. Then asks
   `Proceed? [y/N]` unless `--yes` (stdin not a terminal and no `--yes` → error); no

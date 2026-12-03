@@ -3,7 +3,7 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{PackageSpec, Phase, Source, Step, TrackedPath, UnitScope, UnitSpec};
+use crate::model::{PackageSpec, Phase, Step, TrackedPath, UnitScope, UnitSpec};
 
 /// A temp config dir; `files` are `(relative path, contents)`.
 fn tree(files: &[(&str, &str)]) -> TempDir {
@@ -32,7 +32,10 @@ fn load_err(tmp: &TempDir) -> String {
 #[test]
 fn happy_path_full_module() {
     let tmp = tree(&[
-        ("domus.toml", r#"disabled = ["sddm"]"#),
+        (
+            "domus.toml",
+            "disabled = [\"sddm\"]\naur_helper = \"paru\"\n",
+        ),
         ("modules/desktop/module.toml", r#"description = "Group""#),
         ("modules/sddm/module.toml", r#"description = "Login""#),
         (
@@ -166,7 +169,7 @@ fn profile_unknown_key() {
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected `disabled`
+    unknown field `modules`, expected `disabled` or `aur_helper`
     ");
 }
 
@@ -177,6 +180,67 @@ fn profile_empty_module_name() {
         ("modules/a/module.toml", r#"description = "x""#),
     ]);
     insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: module name must not be empty");
+}
+
+#[test]
+fn profile_aur_helper() {
+    let tmp = tree(&[
+        ("domus.toml", "aur_helper = \"yay\""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[packages]\naur = [\"p\"]\n",
+        ),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    assert_eq!(config.profile.aur_helper.as_deref(), Some("yay"));
+}
+
+#[test]
+fn profile_aur_helper_must_be_a_plain_command() {
+    for bad in ["", "paru -S", "/usr/bin/paru", "-paru"] {
+        let tmp = tree(&[("domus.toml", &format!("aur_helper = {bad:?}"))]);
+        let err = load_err(&tmp);
+        assert!(
+            err.starts_with("[CONFIG]/domus.toml: `aur_helper`: ")
+                && err.contains("must be a plain command name"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn aur_packages_need_aur_helper() {
+    let aur = "description = \"x\"\n[packages]\naur = [\"p\"]\n";
+    let tmp = tree(&[
+        ("domus.toml", r#"disabled = ["off"]"#),
+        ("modules/toolchains/module.toml", aur),
+        ("modules/docker/module.toml", aur),
+        ("modules/off/module.toml", aur),
+        (
+            "modules/plain/module.toml",
+            "description = \"x\"\n[packages]\npacman = [\"q\"]\n",
+        ),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/domus.toml: modules `docker`, `toolchains` list AUR packages: set `aur_helper` in domus.toml (e.g. "paru" or "yay")"#);
+
+    let tmp = tree(&[("domus.toml", ""), ("modules/docker/module.toml", aur)]);
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/domus.toml: module `docker` lists AUR packages: set `aur_helper` in domus.toml (e.g. "paru" or "yay")"#);
+}
+
+#[test]
+fn aur_helper_unset_without_aur_packages_is_fine() {
+    let aur = "description = \"x\"\n[packages]\naur = [\"p\"]\n";
+    let tmp = tree(&[
+        // The only module listing AUR packages is disabled.
+        ("domus.toml", r#"disabled = ["off"]"#),
+        ("modules/off/module.toml", aur),
+        (
+            "modules/plain/module.toml",
+            "description = \"x\"\n[packages]\npacman = [\"q\"]\n",
+        ),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    assert_eq!(config.profile.aur_helper, None);
 }
 
 #[test]
@@ -334,7 +398,7 @@ fn package_under_two_sources_in_one_module() {
 #[test]
 fn same_package_same_source_in_several_modules_is_fine() {
     let tmp = tree(&[
-        ("domus.toml", ""),
+        ("domus.toml", "aur_helper = \"paru\""),
         (
             "modules/a/module.toml",
             "description = \"x\"\n[packages]\naur = [\"p\"]\n",

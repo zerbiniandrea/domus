@@ -173,6 +173,7 @@ mod tests {
             dir: PathBuf::from("/config"),
             profile: Profile {
                 disabled: names(disabled),
+                aur_helper: None,
             },
             modules: modules
                 .iter()

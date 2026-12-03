@@ -1,2 +1,3 @@
 # Every module under modules/ is enabled, except:
 disabled = ["alacritty"]
+aur_helper = "paru"

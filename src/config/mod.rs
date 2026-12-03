@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
 
-use crate::model::{Config, Module, ModuleName};
+use crate::model::{Config, Module, ModuleName, Profile, Source};
 
 /// File name of the machine profile, at the config root.
 pub const PROFILE_FILE: &str = "domus.toml";
@@ -93,6 +93,18 @@ pub enum ConfigError {
         path.display()
     )]
     ModulePackagesArray { path: PathBuf },
+    /// Enabled modules list AUR packages but `domus.toml` names no AUR helper.
+    #[error(
+        "{}: {} AUR packages: set `aur_helper` in domus.toml (e.g. \"paru\" or \"yay\")",
+        path.display(),
+        fmt_aur_modules(modules)
+    )]
+    AurHelperMissing {
+        /// `domus.toml`.
+        path: PathBuf,
+        /// The enabled modules listing AUR packages, sorted.
+        modules: Vec<ModuleName>,
+    },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -103,6 +115,20 @@ pub enum ConfigError {
         /// What is wrong, quoting the value where useful.
         message: String,
     },
+}
+
+/// "module `a` lists" / "modules `a`, `b` list".
+fn fmt_aur_modules(modules: &[ModuleName]) -> String {
+    let names = modules
+        .iter()
+        .map(|m| format!("`{m}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if modules.len() == 1 {
+        format!("module {names} lists")
+    } else {
+        format!("modules {names} list")
+    }
 }
 
 /// Load and validate the config directory `dir`.
@@ -130,6 +156,7 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
     }
     check_after_targets(&modules)?;
     check_disabled(&profile_path, &profile.disabled, &modules)?;
+    check_aur_helper(&profile_path, &profile, &modules)?;
 
     Ok(Config {
         dir,
@@ -245,6 +272,31 @@ fn check_disabled(
         }
     }
     Ok(())
+}
+
+/// Enabled modules listing AUR packages need `aur_helper`: there is no hidden default.
+fn check_aur_helper(
+    file: &Path,
+    profile: &Profile,
+    modules: &BTreeMap<ModuleName, Module>,
+) -> Result<(), ConfigError> {
+    if profile.aur_helper.is_some() {
+        return Ok(());
+    }
+    let listing: Vec<ModuleName> = modules
+        .values()
+        .filter(|m| !profile.disabled.contains(&m.name))
+        .filter(|m| m.packages.iter().any(|p| p.source == Source::Aur))
+        .map(|m| m.name.clone())
+        .collect();
+    if listing.is_empty() {
+        Ok(())
+    } else {
+        Err(ConfigError::AurHelperMissing {
+            path: file.to_path_buf(),
+            modules: listing,
+        })
+    }
 }
 
 /// Find every module folder under `root`, keyed (and thus sorted) by module name.

@@ -47,6 +47,10 @@ pub struct Plan {
     pub prepare: Vec<StepPlan>,
     /// Packages phase: one entry per source with missing (or skipped) packages.
     pub packages: Vec<PackagePlan>,
+    /// Packages phase: build the AUR helper, after the pacman installs and before the AUR
+    /// ones. Set only when AUR packages are to be installed and the helper is not on
+    /// `PATH` (or, under a non-`/` root, skipped whenever AUR packages are missing).
+    pub aur_bootstrap: Option<AurBootstrap>,
     /// Files phase: every tracked file, module order then path order.
     pub files: Vec<FilePlan>,
     /// Things skipped while expanding tracked paths.
@@ -68,6 +72,15 @@ pub struct PackagePlan {
     /// every wanted package.
     pub names: Vec<String>,
     /// Why these packages will not be installed for this target, if they won't.
+    pub skip: Option<String>,
+}
+
+/// Building the AUR helper from the AUR (see [`crate::backend::bootstrap_aur_helper`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AurBootstrap {
+    /// The helper (`aur_helper` in domus.toml), also the AUR package built.
+    pub helper: String,
+    /// Why it will not be built for this target, if it won't.
     pub skip: Option<String>,
 }
 
@@ -157,6 +170,8 @@ pub enum UnitAction {
 pub struct Summary {
     /// Packages to install.
     pub packages: usize,
+    /// Whether the AUR helper is built.
+    pub aur_helper: bool,
     /// Files to write (including forced conflicts).
     pub writes: usize,
     /// Units to enable.
@@ -174,16 +189,17 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// Whether the plan changes the system or needs attention: packages to install, files
-    /// to write, units to enable, or blocking conflicts. Steps (which run on every apply)
-    /// and live-changed files (which `apply` leaves alone) do not count.
+    /// Whether the plan changes the system or needs attention: packages to install, the
+    /// AUR helper to build, files to write, units to enable, or blocking conflicts. Steps
+    /// (which run on every apply) and live-changed files (which `apply` leaves alone) do not
+    /// count.
     pub fn has_changes(&self) -> bool {
-        self.packages + self.writes + self.units + self.conflicts > 0
+        self.aur_helper || self.packages + self.writes + self.units + self.conflicts > 0
     }
 
     /// Whether `apply` would execute anything (including steps).
     pub fn has_work(&self) -> bool {
-        self.packages + self.writes + self.units + self.steps > 0
+        self.aur_helper || self.packages + self.writes + self.units + self.steps > 0
     }
 }
 
@@ -197,6 +213,11 @@ impl Plan {
             } else {
                 s.packages += p.names.len();
             }
+        }
+        match &self.aur_bootstrap {
+            Some(AurBootstrap { skip: None, .. }) => s.aur_helper = true,
+            Some(AurBootstrap { skip: Some(_), .. }) => s.skipped += 1,
+            None => {}
         }
         for f in &self.files {
             match f.action {
@@ -269,9 +290,12 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         config_dir: &input.config.dir,
         wayland_display: input.wayland_display.clone(),
     };
+    let packages = plan_packages(&modules, input)?;
+    let aur_bootstrap = plan_aur_bootstrap(&packages, input)?;
     Ok(Plan {
         prepare: plan_steps(&modules, Phase::Prepare, input.target, &step_ctx),
-        packages: plan_packages(&modules, input)?,
+        packages,
+        aur_bootstrap,
         files,
         file_warnings,
         system: plan_steps(&modules, Phase::System, input.target, &step_ctx),
@@ -305,7 +329,7 @@ fn plan_packages(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<Packa
             // Cannot even be queried for this target.
             wanted.into_iter().collect()
         } else {
-            package_backend(source, input.runner, input.target)
+            package_backend(source, input.runner, input.target, None)
                 .missing(&wanted)
                 .with_context(|| format!("cannot list installed {source} packages"))?
         };
@@ -318,6 +342,32 @@ fn plan_packages(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<Packa
         }
     }
     Ok(out)
+}
+
+/// Whether the AUR helper must be built first: only when AUR packages are to be installed
+/// (a helper nobody will use this run is not built) and it is not on `PATH`. Under a non-`/`
+/// root `PATH` says nothing about the target, so it is not checked: the build is shown as
+/// skipped, like the AUR packages.
+fn plan_aur_bootstrap(
+    packages: &[PackagePlan],
+    input: &PlanInput<'_>,
+) -> Result<Option<AurBootstrap>> {
+    let Some(aur) = packages.iter().find(|p| p.source == Source::Aur) else {
+        return Ok(None);
+    };
+    let helper = input
+        .config
+        .profile
+        .aur_helper
+        .clone()
+        .ok_or(crate::backend::BackendError::NoAurHelper)?;
+    if aur.skip.is_some() {
+        return Ok(Some(AurBootstrap {
+            helper,
+            skip: aur.skip.clone(),
+        }));
+    }
+    Ok((!input.runner.has_program(&helper)).then_some(AurBootstrap { helper, skip: None }))
 }
 
 /// Every tracked file of the enabled modules, inspected.
@@ -689,6 +739,7 @@ mod tests {
     #[test]
     fn packages_needing_live_system_are_skipped_under_root() {
         let mut w = World::new();
+        w.config.profile.aur_helper = Some("paru".into());
         let m = w.module("m");
         m.packages.push(PackageSpec {
             name: "aurpkg".into(),
@@ -698,18 +749,136 @@ mod tests {
             name: "org.app".into(),
             source: Source::Flatpak,
         });
-        let runner = FakeRunner::new();
+        let runner = FakeRunner::new().without_program("paru");
         let p = plan_with(&w, &runner, None, false);
         assert_eq!(p.packages.len(), 2);
         assert!(p.packages.iter().all(|pk| pk.skip.is_some()));
+        // The helper build is skipped too, without looking at the host's PATH.
+        let reason = format!(
+            "AUR installs need the live system (--root {})",
+            w.root().display()
+        );
+        assert_eq!(
+            p.aur_bootstrap,
+            Some(AurBootstrap {
+                helper: "paru".into(),
+                skip: Some(reason),
+            })
+        );
+        assert_eq!(runner.lookups(), Vec::<String>::new());
         assert_eq!(p.summary().packages, 0);
-        assert_eq!(p.summary().skipped, 2);
+        assert!(!p.summary().aur_helper);
+        assert_eq!(p.summary().skipped, 3);
+        assert!(!p.summary().has_changes());
         // flatpak is never queried under --root.
         assert!(
             runner
                 .command_lines()
                 .iter()
                 .all(|l| !l.contains("flatpak"))
+        );
+    }
+
+    /// A world with `aur_helper = "paru"` and module `m` listing pacman `base` and AUR
+    /// packages `a` and `b`.
+    fn aur_world() -> World {
+        let mut w = World::new();
+        w.config.profile.aur_helper = Some("paru".into());
+        let m = w.module("m");
+        m.packages.push(PackageSpec {
+            name: "base".into(),
+            source: Source::Pacman,
+        });
+        for name in ["a", "b"] {
+            m.packages.push(PackageSpec {
+                name: name.into(),
+                source: Source::Aur,
+            });
+        }
+        w
+    }
+
+    /// Plans `w` against the live system (`/`), with `HOME` inside the world.
+    fn plan_live(w: &World, runner: &FakeRunner) -> Plan {
+        let target = live_target(w);
+        build(&PlanInput {
+            config: &w.config,
+            order: &w.order(),
+            target: &target,
+            state: &State::default(),
+            runner,
+            privileged: &NoPrivileged::default(),
+            wayland_display: None,
+            force: false,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn aur_helper_built_when_missing() {
+        let w = aur_world();
+        let runner = FakeRunner::new()
+            .with("pacman -Qq", Reply::ok("b\n"))
+            .without_program("paru");
+        let p = plan_live(&w, &runner);
+        assert_eq!(
+            p.aur_bootstrap,
+            Some(AurBootstrap {
+                helper: "paru".into(),
+                skip: None,
+            })
+        );
+        assert_eq!(runner.lookups(), ["paru"]);
+        let s = p.summary();
+        assert!(s.aur_helper);
+        assert_eq!(s.packages, 2);
+        assert!(s.has_changes() && s.has_work());
+    }
+
+    #[test]
+    fn aur_helper_not_built_when_present() {
+        let w = aur_world();
+        let runner = FakeRunner::new().with("pacman -Qq", Reply::ok(""));
+        let p = plan_live(&w, &runner);
+        assert_eq!(p.aur_bootstrap, None);
+        assert_eq!(runner.lookups(), ["paru"]);
+        assert!(!p.summary().aur_helper);
+    }
+
+    #[test]
+    fn aur_helper_not_built_when_no_aur_package_is_missing() {
+        let w = aur_world();
+        let runner = FakeRunner::new()
+            .with("pacman -Qq", Reply::ok("a\nb\nbase\n"))
+            .without_program("paru");
+        let p = plan_live(&w, &runner);
+        assert_eq!(p.aur_bootstrap, None);
+        // Not even looked up: nothing will be installed with it.
+        assert_eq!(runner.lookups(), Vec::<String>::new());
+        assert!(!p.summary().has_changes());
+    }
+
+    #[test]
+    fn missing_aur_packages_without_helper_is_an_error() {
+        // config::load rejects this; a hand-built config still fails cleanly.
+        let mut w = aur_world();
+        w.config.profile.aur_helper = None;
+        let runner = FakeRunner::new().with("pacman -Qq", Reply::ok(""));
+        let target = live_target(&w);
+        let err = build(&PlanInput {
+            config: &w.config,
+            order: &w.order(),
+            target: &target,
+            state: &State::default(),
+            runner: &runner,
+            privileged: &NoPrivileged::default(),
+            wayland_display: None,
+            force: false,
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "no AUR helper configured: set `aur_helper` in domus.toml"
         );
     }
 
