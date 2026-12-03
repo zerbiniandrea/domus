@@ -32,7 +32,9 @@ Phases, in order: `packages → files → system → units → session`.
 
 Module identity is the folder name. Nested folders under `modules/` are allowed for
 organisation (`modules/desktop/noctalia/`); the name is still the leaf folder name and
-must be unique (duplicate → error).
+must be unique (duplicate → error). A module folder cannot contain another module folder.
+Discovery skips hidden directories (name starting with `.`) and never descends into a
+module's `files/` folder, so tracked copies may themselves be named `module.toml`.
 
 ### domus.toml
 
@@ -73,6 +75,7 @@ with `~/` or `/`.
 
 - Enabled set = profile `requires`, closed transitively over each module's `requires`.
   Unknown module name → error naming who required it.
+- An `after` naming a module that doesn't exist at all → config error (catches typos).
 - Order = topological sort over edges from `requires` and `after` (an `after` pointing to a
   module that isn't enabled is ignored). Ties broken by name (deterministic). Cycle → error
   listing the cycle.

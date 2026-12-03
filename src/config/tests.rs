@@ -37,6 +37,7 @@ fn happy_path_full_module() {
     let tmp = tree(&[
         ("domus.toml", r#"requires = ["noctalia", "desktop"]"#),
         ("modules/desktop/module.toml", r#"why = "Group""#),
+        ("modules/sddm/module.toml", r#"why = "Login""#),
         (
             "modules/wm/noctalia/module.toml",
             r#"
@@ -73,7 +74,7 @@ session = { script = "scripts/session.sh" }
         config.profile.requires,
         [ModuleName("noctalia".into()), ModuleName("desktop".into())]
     );
-    assert_eq!(config.modules.len(), 2);
+    assert_eq!(config.modules.len(), 3);
 
     let desktop = &config.modules[&ModuleName("desktop".into())];
     assert_eq!(desktop.why, "Group");
@@ -446,16 +447,90 @@ fn deep_grouping_folders_are_fine() {
 }
 
 #[test]
-fn module_payload_named_module_toml_under_files_is_nested() {
-    // A tracked copy called module.toml inside a module is still a module marker; this is
-    // reported rather than silently treated as a module.
+fn module_files_payload_is_not_scanned() {
+    // A tracked copy named module.toml (even invalid TOML) is payload, not a module.
     let tmp = tree(&[
         ("domus.toml", ""),
         ("modules/m/module.toml", r#"why = "x""#),
-        ("modules/m/files/home/module.toml", ""),
+        ("modules/m/files/home/module.toml", "not = [valid"),
+        ("modules/m/files/home/sub/module.toml", ""),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
+    assert_eq!(names, ["m"]);
+}
+
+#[test]
+fn files_folder_outside_a_module_is_scanned() {
+    // `files/` is only special directly inside a module folder.
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/files/kitty/module.toml", r#"why = "x""#),
+        ("modules/m/other/files/module.toml", r#"why = "y""#),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
+    assert_eq!(names, ["files", "kitty"]);
+}
+
+#[test]
+fn other_subfolders_of_a_module_are_still_checked_for_nesting() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/m/module.toml", r#"why = "x""#),
+        ("modules/m/scripts/module.toml", r#"why = "y""#),
     ]);
     let err = load(tmp.path()).unwrap_err();
     assert!(matches!(err, ConfigError::NestedModule { .. }), "{err}");
+}
+
+#[test]
+fn hidden_directories_are_skipped() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/m/module.toml", r#"why = "x""#),
+        ("modules/.git/m/module.toml", "garbage ["),
+        ("modules/.trash/x/module.toml", r#"why = "y""#),
+        ("modules/g/.cache/m/module.toml", r#"why = "dup""#),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
+    assert_eq!(names, ["m"]);
+}
+
+#[test]
+fn hidden_config_dir_itself_is_allowed() {
+    let tmp = tree(&[
+        (".dotfiles/domus.toml", ""),
+        (".dotfiles/modules/m/module.toml", r#"why = "x""#),
+    ]);
+    let config = load(&tmp.path().join(".dotfiles")).unwrap();
+    assert_eq!(config.modules.len(), 1);
+}
+
+#[test]
+fn after_unknown_module_is_an_error() {
+    let tmp = tree(&[
+        ("domus.toml", r#"requires = ["a"]"#),
+        (
+            "modules/a/module.toml",
+            "why = \"x\"\nafter = [\"b\", \"sdm\"]",
+        ),
+        ("modules/b/module.toml", r#"why = "y""#),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/a/module.toml: `after[1]`: unknown module `sdm`");
+}
+
+#[test]
+fn after_existing_but_disabled_module_is_fine() {
+    let tmp = tree(&[
+        ("domus.toml", r#"requires = ["a"]"#),
+        ("modules/a/module.toml", "why = \"x\"\nafter = [\"sddm\"]"),
+        ("modules/sddm/module.toml", r#"why = "y""#),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let order = crate::graph::resolve(&config).unwrap();
+    assert_eq!(order, [ModuleName("a".into())]);
 }
 
 #[test]

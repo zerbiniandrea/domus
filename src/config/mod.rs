@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
 
-use crate::model::{Config, ModuleName};
+use crate::model::{Config, Module, ModuleName};
 
 /// File name of the machine profile, at the config root.
 pub const PROFILE_FILE: &str = "domus.toml";
@@ -23,6 +23,8 @@ pub const PROFILE_FILE: &str = "domus.toml";
 pub const MODULES_DIR: &str = "modules";
 /// File name marking a module directory.
 pub const MODULE_FILE: &str = "module.toml";
+/// A module's tracked-file payload directory; never scanned for modules.
+pub const FILES_DIR: &str = "files";
 
 /// Why a config directory could not be loaded.
 #[derive(Debug, thiserror::Error)]
@@ -110,6 +112,7 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
         let module = validate::module(name.clone(), module_dir, &file, raw)?;
         modules.insert(name, module);
     }
+    check_after_targets(&modules)?;
 
     Ok(Config {
         dir,
@@ -130,6 +133,39 @@ fn parse_file<T: DeserializeOwned>(path: &Path) -> Result<T, ConfigError> {
     })
 }
 
+/// Directories discovery never descends into: hidden ones (`.git`, …) and a module's
+/// `files/` payload, whose tracked copies may legitimately be named `module.toml`.
+fn is_skipped_dir(entry: &walkdir::DirEntry) -> bool {
+    if !entry.file_type().is_dir() {
+        return false;
+    }
+    let name = entry.file_name();
+    if name.as_encoded_bytes().starts_with(b".") {
+        return true;
+    }
+    name == FILES_DIR
+        && entry
+            .path()
+            .parent()
+            .is_some_and(|parent| parent.join(MODULE_FILE).is_file())
+}
+
+/// Every `after` entry must name an existing module (enabled or not), to catch typos.
+fn check_after_targets(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigError> {
+    for module in modules.values() {
+        for (i, target) in module.after.iter().enumerate() {
+            if !modules.contains_key(target) {
+                return Err(ConfigError::Invalid {
+                    path: module.dir.join(MODULE_FILE),
+                    key: format!("after[{i}]"),
+                    message: format!("unknown module `{target}`"),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Find every module folder under `root`, keyed (and thus sorted) by module name.
 fn discover(root: &Path) -> Result<BTreeMap<ModuleName, PathBuf>, ConfigError> {
     if !root.is_dir() {
@@ -137,7 +173,11 @@ fn discover(root: &Path) -> Result<BTreeMap<ModuleName, PathBuf>, ConfigError> {
     }
 
     let mut dirs = BTreeSet::new();
-    for entry in WalkDir::new(root).sort_by_file_name() {
+    let walker = WalkDir::new(root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !is_skipped_dir(e));
+    for entry in walker {
         let entry = entry.map_err(|source| ConfigError::Walk {
             path: root.to_path_buf(),
             source,
