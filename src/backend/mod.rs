@@ -1,1 +1,19 @@
-//! See DESIGN.md.
+//! Package backends, the unit backend and the step runner (see `DESIGN.md`, "Packages",
+//! "Units", "Steps").
+//!
+//! Every external program goes through a [`CommandRunner`], so tests can swap the real
+//! [`ProcessRunner`] for a scripted [`FakeRunner`] and assert exact command lines.
+
+mod error;
+mod packages;
+mod runner;
+mod steps;
+mod units;
+
+pub use error::BackendError;
+pub use packages::{Aur, Flatpak, PackageBackend, Pacman, desired_packages, package_backend};
+pub use runner::{
+    Cmd, CmdOutput, CmdStatus, CommandRunner, FakeRunner, Invocation, ProcessRunner, Reply,
+};
+pub use steps::{StepContext, StepOutcome, run_step};
+pub use units::{Systemctl, UnitBackend};
