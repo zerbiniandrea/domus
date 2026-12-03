@@ -1,0 +1,5 @@
+---
+source: tests/cli.rs
+expression: "env.stdout(&[\"status\"], 2)"
+---
+live-changed  ~/.config/kitty/kitty.conf (kitty)

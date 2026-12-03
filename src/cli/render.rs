@@ -1,0 +1,426 @@
+//! Human-readable rendering of plans and statuses. Pure functions from data to `String`,
+//! optionally colored with plain ANSI escapes.
+
+use std::fmt::Write as _;
+
+use crate::apply::Applied;
+use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
+use crate::model::{Step, UnitScope};
+use crate::plan::{FileAction, FilePlan, Plan, StepPlan, Summary, UnitAction};
+
+/// How to render.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RenderOptions {
+    /// Use ANSI colors.
+    pub color: bool,
+    /// Show unified diffs for files (otherwise only paths and a short description).
+    pub diff: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Paint {
+    Bold,
+    Green,
+    Red,
+    Yellow,
+    Cyan,
+    Dim,
+}
+
+impl Paint {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Bold => "1",
+            Self::Green => "32",
+            Self::Red => "31",
+            Self::Yellow => "33",
+            Self::Cyan => "36",
+            Self::Dim => "2",
+        }
+    }
+}
+
+struct Out {
+    opts: RenderOptions,
+    buf: String,
+}
+
+impl Out {
+    fn new(opts: RenderOptions) -> Self {
+        Self {
+            opts,
+            buf: String::new(),
+        }
+    }
+
+    fn paint(&self, paint: Paint, text: &str) -> String {
+        if self.opts.color {
+            format!("\x1b[{}m{text}\x1b[0m", paint.code())
+        } else {
+            text.to_owned()
+        }
+    }
+
+    fn line(&mut self, text: &str) {
+        self.buf.push_str(text);
+        self.buf.push('\n');
+    }
+
+    fn header(&mut self, title: &str) {
+        let title = self.paint(Paint::Bold, title);
+        self.line(&title);
+    }
+
+    /// `  <marker> <text>`, the marker colored.
+    fn item(&mut self, marker: &str, paint: Paint, text: &str) {
+        let marker = self.paint(paint, marker);
+        self.line(&format!("  {marker} {text}"));
+    }
+
+    fn warning(&mut self, text: &str) {
+        let label = self.paint(Paint::Yellow, "warning:");
+        self.line(&format!("  {label} {text}"));
+    }
+
+    /// A unified diff, indented, with +/- lines colored.
+    fn diff(&mut self, diff: &str) {
+        for l in diff.lines() {
+            let painted = match l.as_bytes().first() {
+                _ if l.starts_with("+++") || l.starts_with("---") => self.paint(Paint::Bold, l),
+                Some(b'+') => self.paint(Paint::Green, l),
+                Some(b'-') => self.paint(Paint::Red, l),
+                Some(b'@') => self.paint(Paint::Cyan, l),
+                _ => l.to_owned(),
+            };
+            self.line(&format!("      {painted}"));
+        }
+    }
+}
+
+/// Renders `plan`: one section per phase that has something to show, then a summary
+/// line. In-sync files and already-enabled units are not listed.
+pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
+    let mut o = Out::new(opts);
+
+    if !plan.packages.is_empty() {
+        o.header("packages");
+        for p in &plan.packages {
+            let names = p.names.join(" ");
+            match &p.skip {
+                None => o.item("+", Paint::Green, &format!("{}: {names}", p.source)),
+                Some(reason) => o.item(
+                    "-",
+                    Paint::Dim,
+                    &format!("{}: {names} (skipped: {reason})", p.source),
+                ),
+            }
+        }
+    }
+
+    let shown_files: Vec<&FilePlan> = plan
+        .files
+        .iter()
+        .filter(|f| !matches!(f.action, FileAction::InSync { .. }))
+        .collect();
+    if !shown_files.is_empty() || !plan.file_warnings.is_empty() {
+        o.header("files");
+        for f in shown_files {
+            file_item(&mut o, f);
+        }
+        for w in &plan.file_warnings {
+            o.warning(&w.to_string());
+        }
+    }
+
+    steps(&mut o, "system", &plan.system);
+
+    let units: Vec<_> = plan
+        .units
+        .iter()
+        .filter(|u| u.action != UnitAction::Enabled)
+        .collect();
+    if !units.is_empty() {
+        o.header("units");
+        for u in units {
+            let scope = scope_name(u.unit.scope);
+            let text = format!("{} ({scope}, {})", u.unit.name, u.module);
+            match &u.action {
+                UnitAction::Enable => o.item("+", Paint::Green, &format!("enable {text}")),
+                UnitAction::Skip { reason } => {
+                    o.item("-", Paint::Dim, &format!("{text} (skipped: {reason})"));
+                }
+                UnitAction::Enabled => {}
+            }
+        }
+    }
+
+    steps(&mut o, "session", &plan.session);
+
+    let summary = plan.summary();
+    if !o.buf.is_empty() {
+        o.line("");
+    }
+    let text = summary_line(&summary);
+    o.line(&text);
+    o.buf
+}
+
+fn scope_name(scope: UnitScope) -> &'static str {
+    match scope {
+        UnitScope::System => "system",
+        UnitScope::User => "user",
+    }
+}
+
+fn file_item(o: &mut Out, f: &FilePlan) {
+    let path = &f.entry.tracked;
+    let module = &f.entry.module;
+    let i = &f.inspection;
+    match &f.action {
+        FileAction::InSync { .. } => {}
+        FileAction::Write { content, forced } => {
+            let (marker, mut what) = match &i.live {
+                None => ("+", format!("new, mode {:o}", content.mode)),
+                Some(live) => ("~", change_description(live, content)),
+            };
+            if *forced {
+                what.push_str(", overwrites live changes (--force)");
+            }
+            o.item(marker, Paint::Green, &format!("{path} ({module}): {what}"));
+            if o.opts.diff {
+                let d = unified_diff(
+                    i.live.as_ref().map(|c| c.data.as_slice()),
+                    Some(&content.data),
+                    &path.to_string(),
+                );
+                o.diff(&d);
+            }
+        }
+        FileAction::LiveChanged => {
+            let what = if i.repo.is_none() {
+                "new live file, run `domus fetch` to add it to the repo"
+            } else {
+                "changed live, run `domus fetch` to keep it"
+            };
+            o.item("!", Paint::Yellow, &format!("{path} ({module}): {what}"));
+            if o.opts.diff {
+                diff_inspection(o, i, false, &path.to_string());
+            }
+        }
+        FileAction::Conflict { reason } => {
+            o.item(
+                "x",
+                Paint::Red,
+                &format!("{path} ({module}): conflict: {reason}"),
+            );
+            if o.opts.diff {
+                diff_inspection(o, i, true, &path.to_string());
+            }
+        }
+    }
+}
+
+/// "content changed", "mode 644 → 755", or both.
+fn change_description(old: &FileContent, new: &FileContent) -> String {
+    let mode = (old.mode != new.mode).then(|| format!("mode {:o} -> {:o}", old.mode, new.mode));
+    match (old.data != new.data, mode) {
+        (true, Some(mode)) => format!("content changed, {mode}"),
+        (true, None) => "content changed".to_owned(),
+        (false, Some(mode)) => mode,
+        (false, None) => "unchanged".to_owned(),
+    }
+}
+
+/// Diff of a file from its inspection: the change `apply` would make to the live file
+/// (live → repo) when `as_apply`, otherwise the change `fetch` would make to the repo
+/// copy (repo → live).
+fn diff_inspection(o: &mut Out, i: &Inspection, as_apply: bool, label: &str) {
+    let repo = i.repo.as_ref().map(|c| c.data.as_slice());
+    let live = i.live.as_ref().map(|c| c.data.as_slice());
+    let d = if as_apply {
+        unified_diff(live, repo, label)
+    } else {
+        unified_diff(repo, live, label)
+    };
+    o.diff(&d);
+}
+
+fn steps(o: &mut Out, phase: &str, steps: &[StepPlan]) {
+    if steps.is_empty() {
+        return;
+    }
+    o.header(phase);
+    for s in steps {
+        let what = match &s.step {
+            Step::Inline(cmd) => {
+                let mut lines = cmd.trim().lines();
+                let first = lines.next().unwrap_or_default();
+                if lines.next().is_some() {
+                    format!("{first} …")
+                } else {
+                    first.to_owned()
+                }
+            }
+            Step::Script(path) => format!("script {}", path.display()),
+        };
+        match &s.skip {
+            None => o.item(">", Paint::Cyan, &format!("{}: {what}", s.module)),
+            Some(reason) => o.item(
+                "-",
+                Paint::Dim,
+                &format!("{}: {what} (skipped: {reason})", s.module),
+            ),
+        }
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// One line: what `apply` would do, plus what needs attention.
+pub fn summary_line(s: &Summary) -> String {
+    let mut work = Vec::new();
+    if s.packages > 0 {
+        work.push(format!(
+            "install {}",
+            plural(s.packages, "package", "packages")
+        ));
+    }
+    if s.writes > 0 {
+        work.push(format!("write {}", plural(s.writes, "file", "files")));
+    }
+    if s.units > 0 {
+        work.push(format!("enable {}", plural(s.units, "unit", "units")));
+    }
+    if s.steps > 0 {
+        work.push(format!("run {}", plural(s.steps, "step", "steps")));
+    }
+    let mut notes = Vec::new();
+    if s.conflicts > 0 {
+        notes.push(format!(
+            "{} (apply refuses; --force keeps the repo side)",
+            plural(s.conflicts, "conflict", "conflicts")
+        ));
+    }
+    if s.live_changed > 0 {
+        notes.push(format!(
+            "{} changed live",
+            plural(s.live_changed, "file", "files")
+        ));
+    }
+    if s.skipped > 0 {
+        notes.push(format!("{} skipped", s.skipped));
+    }
+    let mut out = if work.is_empty() {
+        "Nothing to do".to_owned()
+    } else {
+        format!("Plan: {}", work.join(", "))
+    };
+    if !notes.is_empty() {
+        let _ = write!(out, "; {}", notes.join(", "));
+    }
+    out.push('.');
+    out
+}
+
+/// One line: what `apply` did.
+pub fn applied_line(a: &Applied) -> String {
+    let parts: Vec<String> = [
+        (a.packages, "package installed", "packages installed"),
+        (a.files, "file written", "files written"),
+        (a.units, "unit enabled", "units enabled"),
+        (a.steps, "step run", "steps run"),
+    ]
+    .into_iter()
+    .filter(|(n, ..)| *n > 0)
+    .map(|(n, one, many)| plural(n, one, many))
+    .collect();
+    if parts.is_empty() {
+        "Done.".to_owned()
+    } else {
+        format!("Done: {}.", parts.join(", "))
+    }
+}
+
+/// Renders the out-of-sync files for `domus status` (empty when all are in sync and
+/// there are no warnings).
+pub fn status(
+    files: &[(crate::files::FileEntry, Inspection)],
+    warnings: &[ExpandWarning],
+    opts: RenderOptions,
+) -> String {
+    let mut o = Out::new(opts);
+    for (entry, i) in files {
+        let (label, paint) = match i.status {
+            Status::InSync => continue,
+            Status::RepoChanged => ("repo-changed", Paint::Green),
+            Status::LiveChanged => ("live-changed", Paint::Yellow),
+            Status::Conflict { .. } => ("conflict", Paint::Red),
+        };
+        let label = o.paint(paint, &format!("{label:<12}"));
+        let mut text = format!("{label}  {} ({})", entry.tracked, entry.module);
+        if let Status::Conflict { reason } = i.status {
+            let _ = write!(text, ": {reason}");
+        }
+        o.line(&text);
+        if opts.diff {
+            let as_apply = i.status == Status::RepoChanged;
+            diff_inspection(&mut o, i, as_apply, &entry.tracked.to_string());
+        }
+    }
+    for w in warnings {
+        let label = o.paint(Paint::Yellow, "warning:");
+        o.line(&format!("{label} {w}"));
+    }
+    o.buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_wording() {
+        assert_eq!(summary_line(&Summary::default()), "Nothing to do.");
+        let s = Summary {
+            packages: 2,
+            writes: 1,
+            units: 1,
+            steps: 3,
+            conflicts: 1,
+            live_changed: 2,
+            in_sync: 5,
+            skipped: 1,
+        };
+        assert_eq!(
+            summary_line(&s),
+            "Plan: install 2 packages, write 1 file, enable 1 unit, run 3 steps; \
+             1 conflict (apply refuses; --force keeps the repo side), 2 files changed live, \
+             1 skipped."
+        );
+    }
+
+    #[test]
+    fn mode_only_description() {
+        let a = FileContent::new(b"x".to_vec(), 0o644);
+        let b = FileContent::new(b"x".to_vec(), 0o755);
+        assert_eq!(change_description(&a, &b), "mode 644 -> 755");
+        let c = FileContent::new(b"y".to_vec(), 0o755);
+        assert_eq!(
+            change_description(&a, &c),
+            "content changed, mode 644 -> 755"
+        );
+    }
+
+    #[test]
+    fn colors_only_when_asked() {
+        let plain = Out::new(RenderOptions::default());
+        assert_eq!(plain.paint(Paint::Red, "x"), "x");
+        let colored = Out::new(RenderOptions {
+            color: true,
+            diff: false,
+        });
+        assert_eq!(colored.paint(Paint::Red, "x"), "\x1b[31mx\x1b[0m");
+    }
+}
