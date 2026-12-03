@@ -1,0 +1,7 @@
+# `domus why sddm.service`: a unit with a drop-in in a module's units/ folder.
+args = "--root root why sddm.service"
+status.code = 0
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.base = "../fixtures/why"
+fs.sandbox = true

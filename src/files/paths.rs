@@ -9,7 +9,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::{FilesError, Result};
-use crate::model::{Target, TrackedPath};
+use crate::model::{Module, Target, TrackedPath};
 
 const FILES_DIR: &str = "files";
 const HOME_DIR: &str = "home";
@@ -76,6 +76,16 @@ pub fn repo_path(module_dir: &Path, tracked: &TrackedPath) -> Result<PathBuf> {
         TrackedPath::Root(_) => ROOT_DIR,
     };
     Ok(module_dir.join(FILES_DIR).join(side).join(tracked.rel()))
+}
+
+/// Where the file-level path `tracked`, owned by `module`, is kept in the repo: the copy in
+/// `units/<scope>/` for one of its unit files, otherwise [`repo_path`].
+pub fn module_repo_path(module: &Module, tracked: &TrackedPath) -> Result<PathBuf> {
+    tracked.validate()?;
+    match module.unit_file(tracked) {
+        Some(unit) => Ok(unit.repo(&module.dir)),
+        None => repo_path(&module.dir, tracked),
+    }
 }
 
 /// The user's home directory as a real path: `<root><home>`.

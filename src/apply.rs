@@ -13,8 +13,8 @@ use crate::backend::{
     package_backend, run_step,
 };
 use crate::files::{Privileged, Side, State, write_live};
-use crate::model::{Config, Source, Target, UnitScope};
-use crate::plan::{AurBootstrap, FileAction, PackagePlan, Plan, StepPlan, UnitAction};
+use crate::model::{Config, Source, Target, is_template};
+use crate::plan::{AurBootstrap, FileAction, PackagePlan, Plan, ReloadPlan, StepPlan, UnitAction};
 
 /// What [`execute`] needs besides the plan and the state.
 #[derive(Clone)]
@@ -42,6 +42,8 @@ pub struct Applied {
     pub files: usize,
     /// Units enabled.
     pub units: usize,
+    /// Units restarted because their files changed.
+    pub restarts: usize,
     /// Steps run.
     pub steps: usize,
 }
@@ -225,14 +227,14 @@ impl Run<'_, '_> {
 
     fn units(&mut self, plan: &Plan) -> Result<()> {
         let backend = Systemctl::new(self.ctx.runner, self.ctx.target);
+        for r in &plan.reloads {
+            self.reload(&backend, r)?;
+        }
         for u in &plan.units {
             if u.action != UnitAction::Enable {
                 continue;
             }
-            let scope = match u.unit.scope {
-                UnitScope::System => "system",
-                UnitScope::User => "user",
-            };
+            let scope = u.unit.scope;
             self.say(format_args!(
                 "==> enabling {scope} unit {} ({})",
                 u.unit.name, u.module
@@ -244,6 +246,44 @@ impl Run<'_, '_> {
         }
         Ok(())
     }
+
+    /// `daemon-reload` of one manager, then `try-restart` of each affected unit that is
+    /// active (for a template: each active instance).
+    fn reload(&mut self, backend: &Systemctl<'_>, r: &ReloadPlan) -> Result<()> {
+        let scope = r.scope;
+        if let Some(reason) = &r.skip {
+            self.say(format_args!(
+                "==> skipping daemon-reload of {scope} units: {reason}"
+            ))?;
+            return Ok(());
+        }
+        self.say(format_args!("==> reloading {scope} units (daemon-reload)"))?;
+        backend
+            .daemon_reload(scope)
+            .with_context(|| format!("cannot reload {scope} units"))?;
+        for unit in &r.restarts {
+            let active = if is_template(unit) {
+                backend
+                    .active_instances(scope, unit)
+                    .with_context(|| format!("cannot list instances of {scope} unit `{unit}`"))?
+            } else if backend
+                .is_active(scope, unit)
+                .with_context(|| format!("cannot check {scope} unit `{unit}`"))?
+            {
+                vec![unit.clone()]
+            } else {
+                Vec::new()
+            };
+            for name in active {
+                self.say(format_args!("==> restarting {scope} unit {name}"))?;
+                backend
+                    .try_restart(scope, &name)
+                    .with_context(|| format!("cannot restart {scope} unit `{name}`"))?;
+                self.applied.restarts += 1;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -251,8 +291,8 @@ mod tests {
     use super::*;
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{FileContent, read_live};
-    use crate::model::{ModuleName, PackageSpec, Phase, TrackedPath, UnitSpec};
-    use crate::plan::testutil::{NoPrivileged, World, step, track_home};
+    use crate::model::{ModuleName, PackageSpec, Phase, TrackedPath, UnitScope, UnitSpec};
+    use crate::plan::testutil::{NoPrivileged, World, step, track_home, unit_file};
     use crate::plan::{PlanInput, build};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
@@ -576,6 +616,7 @@ mod tests {
                 aur_helper: false,
                 files: 1,
                 units: 2,
+                restarts: 0,
                 steps: 3
             }
         );
@@ -810,5 +851,147 @@ mod tests {
         assert!(o.result.is_err());
         assert!(!w.live_path(".config/x").exists());
         assert!(o.state.is_empty());
+    }
+
+    fn unit_world() -> World {
+        let mut w = World::new();
+        for (scope, rel) in [
+            (UnitScope::User, "backup@.timer"),
+            (UnitScope::User, "a.service"),
+            (UnitScope::User, "b.service.d/override.conf"),
+            (UnitScope::System, "domus-test-c.service"),
+        ] {
+            unit_file(&mut w, "m", scope, rel, "[Unit]\n");
+        }
+        w.module("m").units.push(UnitSpec {
+            name: "backup@wow.timer".into(),
+            scope: UnitScope::User,
+        });
+        w
+    }
+
+    #[test]
+    fn unit_files_are_written_but_not_reloaded_under_another_root() {
+        let w = unit_world();
+        let runner = FakeRunner::new();
+        let o = plan_and_apply(&w, &runner, false);
+        assert_eq!(o.result.unwrap().files, 4);
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/systemd/user/b.service.d/override.conf"))
+                .unwrap(),
+            "[Unit]\n"
+        );
+        assert!(
+            w.root()
+                .join("etc/systemd/system/domus-test-c.service")
+                .is_file()
+        );
+        assert!(
+            o.out
+                .contains("==> skipping daemon-reload of system units: target is not")
+        );
+        assert!(
+            o.out
+                .contains("==> skipping daemon-reload of user units: target is not")
+        );
+        assert!(
+            runner
+                .command_lines()
+                .iter()
+                .all(|l| !l.contains("daemon-reload") && !l.contains("restart")),
+            "{:?}",
+            runner.command_lines()
+        );
+    }
+
+    #[test]
+    fn reload_once_per_scope_then_restart_active_units_then_enable() {
+        let w = unit_world();
+        let target = Target {
+            root: "/".into(),
+            home: w.target().home,
+        };
+        let runner = FakeRunner::new()
+            .with(
+                "systemctl --user is-active a.service",
+                Reply::exit(0, "active\n", ""),
+            )
+            .with(
+                "systemctl --user is-active b.service",
+                Reply::exit(3, "inactive\n", ""),
+            )
+            .with(
+                "systemctl is-active domus-test-c.service",
+                Reply::exit(0, "active\n", ""),
+            )
+            .with(
+                "systemctl --user list-units --state=active --plain --no-legend --no-pager \
+                 'backup@*.timer'",
+                Reply::ok("backup@wow.timer loaded active waiting wow\n"),
+            )
+            .with(
+                "systemctl --user is-enabled backup@wow.timer",
+                Reply::exit(1, "disabled\n", ""),
+            );
+        let mut state = State::default();
+        let mut plan = build(&PlanInput {
+            config: &w.config,
+            order: &w.order(),
+            target: &target,
+            state: &state,
+            runner: &runner,
+            privileged: &NoPrivileged::default(),
+            wayland_display: None,
+            force: false,
+        })
+        .unwrap();
+        // The test cannot write to the real `/`: run every phase but the files.
+        assert_eq!(plan.summary().writes, 4);
+        plan.files.clear();
+        let privileged = NoPrivileged::default();
+        let mut out = Vec::new();
+        let applied = execute(
+            &plan,
+            &ApplyContext {
+                config: &w.config,
+                target: &target,
+                runner: &runner,
+                privileged: &privileged,
+                wayland_display: None,
+            },
+            &mut state,
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(applied.restarts, 3);
+        assert_eq!(applied.units, 1);
+        let lines: Vec<String> = runner.command_lines().into_iter().skip(1).collect();
+        assert_eq!(
+            lines,
+            [
+                "sudo systemctl daemon-reload",
+                "systemctl is-active domus-test-c.service",
+                "sudo systemctl try-restart domus-test-c.service",
+                "systemctl --user daemon-reload",
+                "systemctl --user is-active a.service",
+                "systemctl --user try-restart a.service",
+                "systemctl --user is-active b.service",
+                "systemctl --user list-units --state=active --plain --no-legend --no-pager \
+                 'backup@*.timer'",
+                "systemctl --user try-restart backup@wow.timer",
+                "systemctl --user is-enabled backup@wow.timer",
+                "systemctl --user enable --now backup@wow.timer",
+            ]
+        );
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(
+            out,
+            "==> reloading system units (daemon-reload)\n\
+             ==> restarting system unit domus-test-c.service\n\
+             ==> reloading user units (daemon-reload)\n\
+             ==> restarting user unit a.service\n\
+             ==> restarting user unit backup@wow.timer\n\
+             ==> enabling user unit backup@wow.timer (m)\n"
+        );
     }
 }

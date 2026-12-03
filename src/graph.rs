@@ -188,6 +188,7 @@ mod tests {
                         track: Vec::new(),
                         generated: Vec::new(),
                         units: Vec::new(),
+                        unit_files: Vec::new(),
                         steps: BTreeMap::new(),
                     };
                     (name(n), module)

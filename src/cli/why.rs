@@ -7,7 +7,9 @@ use anyhow::{Result, bail};
 
 use super::fetch::tracked_from_arg;
 use super::render::{Out, Paint, RenderOptions};
-use crate::model::{Config, Module, ModuleName, Source, Step, Target, TrackedPath, UnitScope};
+use crate::model::{
+    Config, Module, ModuleName, Source, Step, Target, TrackedPath, UnitFile, template_of,
+};
 
 /// Width of the key column in a module section.
 const KEY_WIDTH: usize = 12;
@@ -47,6 +49,13 @@ pub fn why(
         }
     }
 
+    let mut section = Out::new(opts);
+    if unit_section(&mut section, config, arg) {
+        separate(&mut o, found);
+        o.buf.push_str(&section.buf);
+        found = true;
+    }
+
     if looks_like_path(arg) {
         let tracked = tracked_from_arg(target, Path::new(arg), cwd)?;
         let mut section = Out::new(opts);
@@ -61,7 +70,7 @@ pub fn why(
         if looks_like_path(arg) {
             bail!("`{arg}` is not tracked by any module");
         }
-        bail!("nothing named `{arg}`: not a module, a package or a tracked path");
+        bail!("nothing named `{arg}`: not a module, a package, a unit or a tracked path");
     }
     Ok(o.buf)
 }
@@ -154,14 +163,9 @@ fn module_section(o: &mut Out, config: &Config, module: &Module) {
     field(
         o,
         "units",
-        &join(&module.units, |u| {
-            let scope = match u.scope {
-                UnitScope::System => "system",
-                UnitScope::User => "user",
-            };
-            format!("{} ({scope})", u.name)
-        }),
+        &join(&module.units, |u| format!("{} ({})", u.name, u.scope)),
     );
+    field(o, "unit files", &join(&module.unit_files, UnitFile::shown));
     field(
         o,
         "steps",
@@ -210,11 +214,57 @@ fn path_section(o: &mut Out, config: &Config, path: &TrackedPath) -> bool {
                 ));
             }
         }
+        for unit in m.unit_files.iter().filter(|u| related(&u.tracked(), path)) {
+            lines.push(unit_file_line(config, m, unit, &mark));
+        }
     }
     if lines.is_empty() {
         return false;
     }
     o.header(&format!("path {path}"));
+    for l in lines {
+        o.line(&l);
+    }
+    true
+}
+
+/// `  unit file of <module>: <repo copy> -> <tracked path>`.
+fn unit_file_line(config: &Config, m: &Module, unit: &UnitFile, mark: &str) -> String {
+    let repo = unit.repo(&m.dir);
+    let repo = repo.strip_prefix(&config.dir).unwrap_or(&repo);
+    format!(
+        "  unit file of {}: {} -> {}{mark}",
+        m.name,
+        repo.display(),
+        unit.tracked()
+    )
+}
+
+/// Lists the unit files named by `name` (a unit, a drop-in's unit, a template of an
+/// instance, or a path below `units/<scope>/`) and the modules enabling `name`. Returns
+/// whether anything matched.
+fn unit_section(o: &mut Out, config: &Config, name: &str) -> bool {
+    let template = template_of(name);
+    let mut lines = Vec::new();
+    for m in config.modules.values() {
+        let mark = disabled_mark(o, config, &m.name);
+        for unit in &m.unit_files {
+            let defines = unit.unit();
+            let hit = unit.rel.as_os_str() == name
+                || defines.as_deref() == Some(name)
+                || (defines.is_some() && defines == template);
+            if hit {
+                lines.push(unit_file_line(config, m, unit, &mark));
+            }
+        }
+        for u in m.units.iter().filter(|u| u.name == name) {
+            lines.push(format!("  enabled by {} ({}){mark}", m.name, u.scope));
+        }
+    }
+    if lines.is_empty() {
+        return false;
+    }
+    o.header(&format!("unit {name}"));
     for l in lines {
         o.line(&l);
     }

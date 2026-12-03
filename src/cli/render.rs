@@ -5,8 +5,10 @@ use std::fmt::Write as _;
 
 use crate::apply::Applied;
 use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
-use crate::model::{Source, Step, UnitScope};
-use crate::plan::{FileAction, FilePlan, PackagePlan, Plan, StepPlan, Summary, UnitAction};
+use crate::model::{RESTARTED_UNIT_TYPES, Source, Step, is_template};
+use crate::plan::{
+    FileAction, FilePlan, PackagePlan, Plan, ReloadPlan, StepPlan, Summary, UnitAction,
+};
 
 /// How to render.
 #[derive(Debug, Clone, Copy, Default)]
@@ -148,10 +150,13 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
         .iter()
         .filter(|u| u.action != UnitAction::Enabled)
         .collect();
-    if !units.is_empty() {
+    if !units.is_empty() || !plan.reloads.is_empty() {
         o.header("units");
+        for r in &plan.reloads {
+            reload_items(&mut o, r);
+        }
         for u in units {
-            let scope = scope_name(u.unit.scope);
+            let scope = u.unit.scope;
             let text = format!("{} ({scope}, {})", u.unit.name, u.module);
             match &u.action {
                 UnitAction::Enable => o.item("+", Paint::Green, &format!("enable {text}")),
@@ -186,11 +191,39 @@ fn package_item(o: &mut Out, p: &PackagePlan) {
     }
 }
 
-fn scope_name(scope: UnitScope) -> &'static str {
-    match scope {
-        UnitScope::System => "system",
-        UnitScope::User => "user",
+/// `daemon-reload (user): a.timer, b.service changed`, then one line per restart.
+fn reload_items(o: &mut Out, r: &ReloadPlan) {
+    let scope = r.scope;
+    let files = join_display(r.files.iter().map(|f| f.display()));
+    let what = format!("daemon-reload ({scope}): {files} changed");
+    if let Some(reason) = &r.skip {
+        o.item("-", Paint::Dim, &format!("{what} (skipped: {reason})"));
+        return;
     }
+    o.item("~", Paint::Cyan, &what);
+    for unit in &r.restarts {
+        let text = if is_template(unit) {
+            format!("try-restart active instances of {unit} ({scope})")
+        } else {
+            format!("try-restart {unit} ({scope}) if active")
+        };
+        o.item("~", Paint::Cyan, &text);
+    }
+    if !r.not_restarted.is_empty() {
+        let types = join_display(RESTARTED_UNIT_TYPES.iter().map(|t| format!(".{t}")));
+        let units = join_display(r.not_restarted.iter());
+        o.item(
+            "!",
+            Paint::Yellow,
+            &format!(
+                "{units} ({scope}) not restarted (only {types} units are); restart by hand if needed"
+            ),
+        );
+    }
+}
+
+fn join_display<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {
+    items.map(|i| i.to_string()).collect::<Vec<_>>().join(", ")
 }
 
 fn file_item(o: &mut Out, f: &FilePlan) {
@@ -358,6 +391,7 @@ pub fn applied_line(a: &Applied) -> String {
                 (a.packages, "package installed", "packages installed"),
                 (a.files, "file written", "files written"),
                 (a.units, "unit enabled", "units enabled"),
+                (a.restarts, "unit restarted", "units restarted"),
                 (a.steps, "step run", "steps run"),
             ]
             .into_iter()

@@ -7,8 +7,8 @@ use anyhow::{Context as _, Result, bail};
 
 use crate::files::adopt::{self, AdoptScan, Adoption};
 use crate::files::{
-    FileContent, FileEntry, Privileged, State, Status, classify, live_path, read_repo, repo_path,
-    write_repo,
+    FileContent, FileEntry, Privileged, State, Status, classify, live_path, module_repo_path,
+    read_repo, write_repo,
 };
 use crate::model::{Module, Target, TrackedPath};
 
@@ -27,27 +27,37 @@ pub struct AdoptInput<'a> {
     pub dry_run: bool,
 }
 
-/// Where to look for symlinks: `at`, inside `track`, one of `module`'s entries.
+/// Where to look for symlinks: `at`, inside `track`, one of `module`'s tracked paths.
 struct Root<'a> {
     module: &'a Module,
-    track: &'a TrackedPath,
+    track: TrackedPath,
     at: TrackedPath,
 }
 
-/// Selects the paths to scan: every `track` entry, narrowed to the given paths.
+/// A module's `track` entries followed by the tracked paths of its unit files.
+fn tracked_roots(module: &Module) -> Vec<TrackedPath> {
+    let units = module
+        .unit_files
+        .iter()
+        .map(crate::model::UnitFile::tracked);
+    module.track.iter().cloned().chain(units).collect()
+}
+
+/// Selects the paths to scan: every `track` entry and unit file, narrowed to the given
+/// paths.
 fn roots<'a>(modules: &[&'a Module], paths: &[TrackedPath]) -> Result<Vec<Root<'a>>> {
     let mut out: Vec<Root<'a>> = Vec::new();
     for p in paths {
         let hit = modules
             .iter()
-            .flat_map(|m| &m.track)
-            .any(|t| t.is_within(p) || p.is_within(t));
+            .flat_map(|m| tracked_roots(m))
+            .any(|t| t.is_within(p) || p.is_within(&t));
         if !hit {
             bail!("{p} is not tracked by any enabled module");
         }
     }
     for module in modules {
-        for track in &module.track {
+        for track in tracked_roots(module) {
             let ats: Vec<TrackedPath> = if paths.is_empty() {
                 vec![track.clone()]
             } else {
@@ -56,7 +66,7 @@ fn roots<'a>(modules: &[&'a Module], paths: &[TrackedPath]) -> Result<Vec<Root<'
                     .filter_map(|p| {
                         if track.is_within(p) {
                             Some(track.clone())
-                        } else if p.is_within(track) {
+                        } else if p.is_within(&track) {
                             Some(p.clone())
                         } else {
                             None
@@ -65,7 +75,11 @@ fn roots<'a>(modules: &[&'a Module], paths: &[TrackedPath]) -> Result<Vec<Root<'
                     .collect()
             };
             for at in ats {
-                out.push(Root { module, track, at });
+                out.push(Root {
+                    module,
+                    track: track.clone(),
+                    at,
+                });
             }
         }
     }
@@ -85,11 +99,12 @@ fn roots<'a>(modules: &[&'a Module], paths: &[TrackedPath]) -> Result<Vec<Root<'
 }
 
 /// The module that owns the file-level path `tracked`: the first (in resolved order)
-/// tracking it without generating it.
+/// shipping it as a unit file, or tracking it without generating it.
 fn owner<'a>(modules: &[&'a Module], tracked: &TrackedPath) -> Option<&'a Module> {
     modules.iter().copied().find(|m| {
-        m.track.iter().any(|t| tracked.is_within(t))
-            && !m.generated.iter().any(|g| tracked.is_within(g))
+        m.unit_file(tracked).is_some()
+            || (m.track.iter().any(|t| tracked.is_within(t))
+                && !m.generated.iter().any(|g| tracked.is_within(g)))
     })
 }
 
@@ -102,7 +117,7 @@ pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> 
     for r in roots(input.modules, input.paths)? {
         adopt::scan(
             r.module,
-            r.track,
+            &r.track,
             &r.at,
             input.target,
             input.privileged,
@@ -183,7 +198,7 @@ fn sync_one(
     let entry = FileEntry {
         module: module.name.clone(),
         tracked: tracked.clone(),
-        repo: repo_path(&module.dir, tracked)?,
+        repo: module_repo_path(module, tracked)?,
         live: live_path(input.target, tracked)?,
     };
     let repo =

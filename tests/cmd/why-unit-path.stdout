@@ -1,0 +1,2 @@
+path /etc/systemd/system
+  unit file of sddm: modules/sddm/units/system/sddm.service.d/override.conf -> /etc/systemd/system/sddm.service.d/override.conf
