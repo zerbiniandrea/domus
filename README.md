@@ -4,7 +4,8 @@ A declarative system and dotfiles manager for a single Arch Linux machine.
 
 The machine is described as **modules**, one folder per intent, each with a `description`
 of why it exists. A module can declare packages (pacman, AUR via a helper such as paru,
-flatpak), tracked files, systemd units to enable, and shell steps. Tracked files are
+flatpak), tracked files, its own systemd unit files, systemd units to enable, and shell
+steps. Tracked files are
 **copied, not symlinked**, and synced both ways with a 3-way comparison against the last
 sync, so edits on either side are detected and conflicts are never overwritten silently.
 
@@ -29,8 +30,13 @@ cargo install --path .
     ├── kitty/
     │   ├── module.toml
     │   └── files/home/.config/kitty/kitty.conf
-    └── earlyoom/
-        └── module.toml
+    ├── earlyoom/
+    │   └── module.toml
+    └── backup/
+        ├── module.toml
+        └── units/user/
+            ├── backup@.service
+            └── backup@.timer
 ```
 
 Every module under `modules/` is enabled. `domus.toml` (the machine profile) only lists
@@ -70,6 +76,26 @@ pacman = ["earlyoom"]
 system = ["earlyoom.service"]
 ```
 
+`modules/backup/module.toml`:
+
+```toml
+description = "Daily backups"
+
+[units]
+user = ["backup@wow.timer"]
+```
+
+A module's own unit files go in `units/user/` (↔ `~/.config/systemd/user/`) or
+`units/system/` (↔ `/etc/systemd/system/`), drop-ins included
+(`units/system/sddm.service.d/override.conf`). They are tracked like `[files] track`
+entries (only the files in the repo folder: enable links and other units in the live
+directory are ignored). `[units]` lists what to enable. When `apply` writes unit files it
+runs `daemon-reload` once per scope, then `try-restart`s the affected `.service`, `.timer`
+and `.path` units that are active (for a template: its active instances), before
+enabling; `plan` lists these steps. A file can belong to one enabled module only: two
+modules tracking the same path, or one tracking a directory containing another's file,
+is a config error.
+
 Modules are self-contained: list every package a module needs, even if another module
 lists it too (a package shared by several modules is installed once). Use
 `requires = ["other"]` only when a module needs another module's files, steps or setup: it
@@ -90,6 +116,7 @@ domus adopt -n        # which stow symlinks would be replaced by real files
 domus adopt           # … replace them
 domus why kitty       # module kitty, and every module declaring package kitty
 domus why ~/.config/kitty/kitty.conf   # which module tracks it
+domus why backup@wow.timer             # which module ships its unit file / enables it
 ```
 
 Global flags: `--config <dir>` (or `DOMUS_CONFIG`, default `~/dotfiles`), `--root <dir>`
@@ -123,4 +150,5 @@ A symlinked directory *above* a tracked path (say `~/.config` itself) is reporte
 left alone; replace it by hand.
 
 Phases run in order: prepare steps → packages (pacman, AUR helper build if needed, AUR,
-flatpak) → files → system steps → units → session steps.
+flatpak) → files → system steps → units (daemon-reload and restarts for changed unit
+files, then enables) → session steps.
