@@ -17,7 +17,13 @@ use crate::files::{
     ConflictReason, ExpandWarning, FileContent, FileEntry, FileHash, Inspection, Privileged, State,
     Status, expand_enabled, inspect,
 };
-use crate::model::{Config, Module, ModuleName, Phase, Source, Step, Target, UnitSpec};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use crate::model::{
+    Config, Module, ModuleName, Phase, RESTARTED_UNIT_TYPES, Source, Step, Target, UnitScope,
+    UnitSpec, unit_type,
+};
 
 /// Everything [`build`] needs.
 #[derive(Clone)]
@@ -57,7 +63,10 @@ pub struct Plan {
     pub file_warnings: Vec<ExpandWarning>,
     /// System phase steps, module order.
     pub system: Vec<StepPlan>,
-    /// Units phase, module order.
+    /// Units phase, first: managers to reload because unit files are written (system,
+    /// then user), with the units to restart.
+    pub reloads: Vec<ReloadPlan>,
+    /// Units phase, after the reloads: units to enable, module order.
     pub units: Vec<UnitPlan>,
     /// Session phase steps, module order.
     pub session: Vec<StepPlan>,
@@ -151,6 +160,23 @@ pub struct UnitPlan {
     pub action: UnitAction,
 }
 
+/// A `daemon-reload` of one systemd manager because the files phase writes unit files of
+/// its scope, followed by restarts of the affected units that are active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReloadPlan {
+    /// Which manager.
+    pub scope: UnitScope,
+    /// The unit files written, relative to the scope's unit directory, in plan order.
+    pub files: Vec<PathBuf>,
+    /// Units to `try-restart` if active, deduplicated, in plan order. A template
+    /// (`backup@.timer`) stands for its active instances.
+    pub restarts: Vec<String>,
+    /// Units whose files change but whose type is not restarted (`.socket`, `.target`, …).
+    pub not_restarted: Vec<String>,
+    /// Why nothing will be reloaded for this target, if it won't (non-`/` root).
+    pub skip: Option<String>,
+}
+
 /// What `apply` does with a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitAction {
@@ -234,6 +260,7 @@ impl Plan {
                 s.steps += 1;
             }
         }
+        s.skipped += self.reloads.iter().filter(|r| r.skip.is_some()).count();
         for u in &self.units {
             match u.action {
                 UnitAction::Enabled => {}
@@ -292,6 +319,7 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
     };
     let packages = plan_packages(&modules, input)?;
     let aur_bootstrap = plan_aur_bootstrap(&packages, input)?;
+    let reloads = plan_reloads(&modules, &files, input.target);
     Ok(Plan {
         prepare: plan_steps(&modules, Phase::Prepare, input.target, &step_ctx),
         packages,
@@ -299,6 +327,7 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         files,
         file_warnings,
         system: plan_steps(&modules, Phase::System, input.target, &step_ctx),
+        reloads,
         units: plan_units(&modules, input)?,
         session: plan_steps(&modules, Phase::Session, input.target, &step_ctx),
     })
@@ -458,6 +487,47 @@ fn plan_steps(
         .collect()
 }
 
+/// One [`ReloadPlan`] per scope with unit files to write.
+fn plan_reloads(modules: &[&Module], files: &[FilePlan], target: &Target) -> Vec<ReloadPlan> {
+    let skip = Systemctl::reload_skip_reason_for(target);
+    let mut by_scope: BTreeMap<UnitScope, ReloadPlan> = BTreeMap::new();
+    for f in files {
+        if !matches!(f.action, FileAction::Write { .. }) {
+            continue;
+        }
+        let Some(unit_file) = modules
+            .iter()
+            .find(|m| m.name == f.entry.module)
+            .and_then(|m| m.unit_file(&f.entry.tracked))
+        else {
+            continue;
+        };
+        let reload = by_scope
+            .entry(unit_file.scope)
+            .or_insert_with(|| ReloadPlan {
+                scope: unit_file.scope,
+                files: Vec::new(),
+                restarts: Vec::new(),
+                not_restarted: Vec::new(),
+                skip: skip.clone(),
+            });
+        reload.files.push(unit_file.rel.clone());
+        let Some(unit) = unit_file.unit() else {
+            continue;
+        };
+        let restarted = unit_type(&unit).is_some_and(|t| RESTARTED_UNIT_TYPES.contains(&t));
+        let list = if restarted {
+            &mut reload.restarts
+        } else {
+            &mut reload.not_restarted
+        };
+        if !list.contains(&unit) {
+            list.push(unit);
+        }
+    }
+    by_scope.into_values().collect()
+}
+
 fn plan_units(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<UnitPlan>> {
     let backend = Systemctl::new(input.runner, input.target);
     let mut seen = BTreeSet::new();
@@ -498,7 +568,9 @@ pub(crate) mod testutil {
     use std::path::{Path, PathBuf};
 
     use crate::files::{EntryKind, FileContent, FilesError, Privileged, Result};
-    use crate::model::{Config, Module, ModuleName, Phase, Profile, Step, Target, TrackedPath};
+    use crate::model::{
+        Config, Module, ModuleName, Phase, Profile, Step, Target, TrackedPath, UnitFile, UnitScope,
+    };
 
     /// A [`Privileged`] that must never be called (non-`/` roots never escalate).
     #[derive(Debug, Default)]
@@ -585,6 +657,7 @@ pub(crate) mod testutil {
                 track: Vec::new(),
                 generated: Vec::new(),
                 units: Vec::new(),
+                unit_files: Vec::new(),
                 steps: BTreeMap::new(),
             })
         }
@@ -615,6 +688,18 @@ pub(crate) mod testutil {
         }
     }
 
+    /// Adds `units/<scope>/<rel>` with `data` to module `m`.
+    pub(crate) fn unit_file(w: &mut World, m: &str, scope: UnitScope, rel: &str, data: &str) {
+        let module = w.module(m);
+        let unit = UnitFile {
+            scope,
+            rel: rel.into(),
+        };
+        put(&unit.repo(&module.dir), data, 0o644);
+        module.unit_files.push(unit);
+        module.unit_files.sort();
+    }
+
     pub(crate) fn track_home(m: &mut Module, rel: &str) {
         m.track.push(TrackedPath::Home(rel.into()));
     }
@@ -632,10 +717,10 @@ pub(crate) mod testutil {
 
 #[cfg(test)]
 mod tests {
-    use super::testutil::{NoPrivileged, World, step, track_home};
+    use super::testutil::{NoPrivileged, World, step, track_home, unit_file};
     use super::*;
     use crate::backend::{FakeRunner, Reply};
-    use crate::model::{PackageSpec, TrackedPath, UnitScope};
+    use crate::model::{PackageSpec, TrackedPath};
 
     fn plan_with(w: &World, runner: &FakeRunner, wayland: Option<&str>, force: bool) -> Plan {
         let order = w.order();
@@ -1095,5 +1180,114 @@ mod tests {
         record(&w, ".config/app/x", "x\n", 0o644);
         let p = plan(&w);
         assert_eq!(p.files[0].action, FileAction::InSync { record: None });
+    }
+
+    /// Module `backup` shipping user and system unit files; `foo.service` already in sync.
+    fn units_world() -> World {
+        let mut w = World::new();
+        for (scope, rel) in [
+            (UnitScope::User, "backup@.service"),
+            (UnitScope::User, "backup@.timer"),
+            (UnitScope::User, "foo.service"),
+            (UnitScope::User, "foo.service.d/override.conf"),
+            (UnitScope::User, "bar.socket"),
+            (UnitScope::User, "notes.txt"),
+            (UnitScope::System, "domus-test-sddm.service.d/override.conf"),
+        ] {
+            unit_file(&mut w, "backup", scope, rel, "[Unit]\n");
+        }
+        w.live(".config/systemd/user/foo.service", "[Unit]\n", 0o644);
+        w.module("backup").units.push(UnitSpec {
+            name: "backup@wow.timer".into(),
+            scope: UnitScope::User,
+        });
+        w
+    }
+
+    #[test]
+    fn written_unit_files_reload_and_restart_per_scope() {
+        let w = units_world();
+        let p = plan(&w);
+        let root = w.root().display().to_string();
+        let skip = Some(format!("target is not the live system (--root {root})"));
+        assert_eq!(
+            p.reloads,
+            [
+                ReloadPlan {
+                    scope: UnitScope::System,
+                    files: vec!["domus-test-sddm.service.d/override.conf".into()],
+                    restarts: vec!["domus-test-sddm.service".into()],
+                    not_restarted: vec![],
+                    skip: skip.clone(),
+                },
+                ReloadPlan {
+                    scope: UnitScope::User,
+                    files: vec![
+                        "backup@.service".into(),
+                        "backup@.timer".into(),
+                        "bar.socket".into(),
+                        "foo.service.d/override.conf".into(),
+                        "notes.txt".into(),
+                    ],
+                    restarts: vec![
+                        "backup@.service".into(),
+                        "backup@.timer".into(),
+                        "foo.service".into(),
+                    ],
+                    not_restarted: vec!["bar.socket".into()],
+                    skip,
+                },
+            ]
+        );
+        // Two skipped reloads plus the user unit that cannot be enabled under --root.
+        assert_eq!(p.summary().skipped, 3);
+        assert_eq!(p.summary().writes, 6);
+    }
+
+    #[test]
+    fn no_reload_without_unit_file_writes() {
+        let mut w = World::new();
+        unit_file(&mut w, "m", UnitScope::User, "a.service", "x");
+        w.live(".config/systemd/user/a.service", "x", 0o644);
+        track_home(w.module("m"), ".zshrc");
+        w.repo("m", ".zshrc", "z", 0o644);
+        let p = plan(&w);
+        assert_eq!(p.summary().writes, 1);
+        assert_eq!(p.reloads, []);
+    }
+
+    #[test]
+    fn live_plan_reloads_without_skip() {
+        let w = units_world();
+        let runner = FakeRunner::new().with(
+            "systemctl --user is-enabled backup@wow.timer",
+            Reply::exit(4, "not-found\n", ""),
+        );
+        // `foo.service` is in sync under the test root only: written here.
+        let p = plan_live(&w, &runner);
+        assert_eq!(p.reloads.len(), 2);
+        assert!(p.reloads.iter().all(|r| r.skip.is_none()));
+        assert_eq!(p.units[0].action, UnitAction::Enable);
+        let text = crate::cli::render::plan(
+            &p,
+            crate::cli::render::RenderOptions {
+                color: false,
+                diff: false,
+            },
+        );
+        let units = &text[text.find("units").unwrap()..];
+        insta::assert_snapshot!(units, @r"
+        units
+          ~ daemon-reload (system): domus-test-sddm.service.d/override.conf changed
+          ~ try-restart domus-test-sddm.service (system) if active
+          ~ daemon-reload (user): backup@.service, backup@.timer, bar.socket, foo.service, foo.service.d/override.conf, notes.txt changed
+          ~ try-restart active instances of backup@.service (user)
+          ~ try-restart active instances of backup@.timer (user)
+          ~ try-restart foo.service (user) if active
+          ! bar.socket (user) not restarted (only .service, .timer, .path units are); restart by hand if needed
+          + enable backup@wow.timer (user, backup)
+
+        Plan: write 7 files, enable 1 unit.
+        ");
     }
 }

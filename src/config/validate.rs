@@ -1,12 +1,17 @@
 //! Turn raw serde structs into validated `model` types.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
+
+use walkdir::WalkDir;
 
 use super::ConfigError;
 use super::raw::{RawModule, RawPackages, RawProfile, RawScript, StringOr};
 use crate::model::{
-    Module, ModuleName, PackageSpec, Phase, Profile, Source, Step, TrackedPath, UnitScope, UnitSpec,
+    Module, ModuleName, PackageSpec, Phase, Profile, Source, Step, TrackedPath, UNITS_DIR,
+    UnitFile, UnitScope, UnitSpec, template_of,
 };
 
 /// Builds `ConfigError::Invalid` for one file.
@@ -175,6 +180,11 @@ pub(super) fn module(
     let mut units = ctx.units("units.system", raw.units.system, UnitScope::System)?;
     units.extend(ctx.units("units.user", raw.units.user, UnitScope::User)?);
 
+    let unit_files = unit_files(&dir)?;
+    check_unit_scopes(&ctx, &units, &unit_files)?;
+    let track = ctx.tracked_paths("files.track", raw.files.track)?;
+    check_units_not_tracked(&ctx, &track, &unit_files)?;
+
     let mut steps = BTreeMap::new();
     if let Some(step) = raw.steps.prepare {
         steps.insert(Phase::Prepare, ctx.step("steps.prepare", &dir, step)?);
@@ -190,9 +200,10 @@ pub(super) fn module(
         requires: ctx.module_names("requires", raw.requires)?,
         after: ctx.module_names("after", raw.after)?,
         packages,
-        track: ctx.tracked_paths("files.track", raw.files.track)?,
+        track,
         generated: ctx.tracked_paths("files.generated", raw.files.generated)?,
         units,
+        unit_files,
         steps,
         description: raw.description,
         name,
@@ -259,4 +270,145 @@ fn script_path(module_dir: &Path, script: &str) -> Result<PathBuf, String> {
         return Err(format!("script {script:?} is not a file"));
     }
     Ok(rel.to_path_buf())
+}
+
+/// The files in `<dir>/units/`: only `user/` and `system/` folders may be there, holding
+/// regular files and folders (drop-ins). Symlinks and special files are errors. Sorted.
+fn unit_files(dir: &Path) -> Result<Vec<UnitFile>, ConfigError> {
+    let units = dir.join(UNITS_DIR);
+    let layout = |path: &Path, message: &str| ConfigError::UnitsLayout {
+        path: path.to_path_buf(),
+        message: message.to_owned(),
+    };
+    let read_err = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source: io::Error| ConfigError::Read { path, source }
+    };
+    match fs::symlink_metadata(&units) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(read_err(&units)(e)),
+        Ok(meta) if !meta.file_type().is_dir() => {
+            return Err(layout(&units, "must be a real directory"));
+        }
+        Ok(_) => {}
+    }
+    let mut out = Vec::new();
+    let mut entries: Vec<_> = fs::read_dir(&units)
+        .map_err(read_err(&units))?
+        .collect::<Result<_, _>>()
+        .map_err(read_err(&units))?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let scope = match entry.file_name().to_str() {
+            Some("user") => UnitScope::User,
+            Some("system") => UnitScope::System,
+            _ => {
+                return Err(layout(
+                    &path,
+                    "only `user/` and `system/` folders are allowed in units/",
+                ));
+            }
+        };
+        if !entry.file_type().map_err(read_err(&path))?.is_dir() {
+            return Err(layout(&path, "must be a real directory"));
+        }
+        for item in WalkDir::new(&path)
+            .min_depth(1)
+            .follow_links(false)
+            .sort_by_file_name()
+        {
+            let item = item.map_err(|source| ConfigError::Walk {
+                path: path.clone(),
+                source,
+            })?;
+            let ft = item.file_type();
+            if ft.is_dir() {
+                continue;
+            }
+            if ft.is_symlink() {
+                return Err(layout(
+                    item.path(),
+                    "symlinks are not allowed in units/: put the real file here",
+                ));
+            }
+            if !ft.is_file() {
+                return Err(layout(item.path(), "not a regular file"));
+            }
+            if let Ok(rel) = item.path().strip_prefix(&path) {
+                out.push(UnitFile {
+                    scope,
+                    rel: rel.to_path_buf(),
+                });
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// A `[units]` entry naming a unit (or an instance of a template) this module ships only in
+/// the *other* scope's folder is listed under the wrong scope.
+fn check_unit_scopes(
+    ctx: &Ctx<'_>,
+    units: &[UnitSpec],
+    files: &[UnitFile],
+) -> Result<(), ConfigError> {
+    let ships = |scope: UnitScope, name: &str| {
+        files
+            .iter()
+            .any(|f| f.scope == scope && f.rel.as_os_str() == name)
+    };
+    let mut index: HashMap<UnitScope, usize> = HashMap::new();
+    for unit in units {
+        let i = index.entry(unit.scope).or_default();
+        let key = format!("units.{}[{i}]", unit.scope);
+        *i += 1;
+        let other = match unit.scope {
+            UnitScope::System => UnitScope::User,
+            UnitScope::User => UnitScope::System,
+        };
+        let names: Vec<String> = std::iter::once(unit.name.clone())
+            .chain(template_of(&unit.name))
+            .collect();
+        let here = names.iter().any(|n| ships(unit.scope, n));
+        if let Some(there) = names.iter().find(|n| ships(other, n))
+            && !here
+        {
+            return Err(ctx.invalid(
+                key,
+                format!(
+                    "`{there}` is in {UNITS_DIR}/{other}/, not {UNITS_DIR}/{}/; list `{}` under \
+                     `units.{other}`",
+                    unit.scope, unit.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A unit file must not also be covered by one of the module's own `track` entries.
+fn check_units_not_tracked(
+    ctx: &Ctx<'_>,
+    track: &[TrackedPath],
+    files: &[UnitFile],
+) -> Result<(), ConfigError> {
+    for (i, t) in track.iter().enumerate() {
+        if let Some(f) = files
+            .iter()
+            .find(|f| f.tracked().is_within(t) || t.is_within(&f.tracked()))
+        {
+            return Err(ctx.invalid(
+                format!("files.track[{i}]"),
+                format!(
+                    "{t} overlaps {} from {}: unit files are tracked from units/, do not \
+                     also list them in `track`",
+                    f.tracked(),
+                    f.shown()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }

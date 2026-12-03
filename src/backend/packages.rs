@@ -341,6 +341,7 @@ mod tests {
             track: vec![],
             generated: vec![],
             units: vec![],
+            unit_files: vec![],
             steps: BTreeMap::new(),
         }
     }

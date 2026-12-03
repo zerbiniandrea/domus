@@ -8,7 +8,7 @@ ways. Every module has a `description` saying why it exists.
 
 | Concept  | What it is |
 |----------|------------|
-| Module   | One intent: `modules/<name>/module.toml` + payload (scripts, tracked file copies). |
+| Module   | One intent: `modules/<name>/module.toml` + payload (scripts, tracked file copies, unit files). |
 | Resource | Declarative item domus can plan/apply/diff: package, tracked file, unit. |
 | Step     | Shell hook run at a phase, for what resources can't express. |
 | State    | domus's memory: per-file hash at the last sync. |
@@ -27,16 +27,20 @@ installs.
     └── noctalia/
         ├── module.toml
         ├── session.sh            # optional step script
-        └── files/
-            ├── home/.config/noctalia/…     # tracked copies of ~/…
-            └── root/etc/sysctl.d/…         # tracked copies of /…
+        ├── files/
+        │   ├── home/.config/noctalia/…     # tracked copies of ~/…
+        │   └── root/etc/sysctl.d/…         # tracked copies of /…
+        └── units/                          # the module's own systemd unit files
+            ├── user/backup@.timer          # ↔ ~/.config/systemd/user/backup@.timer
+            └── system/sddm.service.d/override.conf
+                                            # ↔ /etc/systemd/system/sddm.service.d/override.conf
 ```
 
 Module identity is the folder name. Nested folders under `modules/` are allowed for
 organisation only (`modules/desktop/noctalia/`): they carry no meaning, the name is still
 the leaf folder name and must be unique (duplicate → error). A module folder cannot contain another module folder.
 Discovery skips hidden directories (name starting with `.`) and never descends into a
-module's `files/` folder, so tracked copies may themselves be named `module.toml`.
+module's `files/` or `units/` folder, so tracked copies may themselves be named `module.toml`.
 
 ### domus.toml
 
@@ -71,9 +75,9 @@ flatpak = ["app.zen_browser.zen"]
 track = ["~/.config/noctalia", "/etc/sysctl.d/99-sysrq.conf"]   # files or directories
 generated = ["~/.config/hypr/noctalia.lua"]                      # never tracked/reported
 
-[units]
+[units]                          # units to enable (files in units/, from packages, instances)
 system = ["earlyoom.service"]
-user = ["syncthing.service"]
+user = ["syncthing.service", "backup@wow.timer"]
 
 [steps]
 prepare = "sudo sed -i …"           # before package installs
@@ -85,6 +89,22 @@ Unknown keys are errors (`deny_unknown_fields`); an unknown `[packages]` source 
 valid ones (`pacman`, `aur`, `flatpak`). Package names must be non-empty without
 whitespace, and a module lists each package once (a repeat in one list, or the same name
 under two sources → error). Paths in `track`/`generated` must start with `~/` or `/`.
+
+`units/` (optional) may only contain the folders `user/` and `system/`; everything below
+them must be a regular file or a folder (a symlink → error, put the real file there). A
+`[units]` entry naming a unit this module ships only in the other scope's folder (or an
+instance of such a template) is an error (`` `backup@.timer` is in units/user/, not
+units/system/; list `backup@x.timer` under `units.user` ``); names not shipped by the
+module (package units) are not checked.
+
+No file may belong to two enabled modules. Every `track` entry and every unit file is a
+claim; two claims of different enabled modules that are equal, or one inside the other
+(`~/.config/x` and `~/.config/x/y`), are an error naming both (``module `a` tracks
+~/.config/x (files.track) and module `b` tracks ~/.config/x/y (files.track): a file can
+belong to one module only``) — unless the inner path is inside one of the outer module's
+`generated` entries. Disabled modules are not checked (alternatives may claim the same
+files). Within one module, overlapping `track` entries are fine, but a unit file covered
+by the module's own `track` is an error.
 
 Keys of the old format get dedicated errors: `why` (renamed to `description`) and
 `packages` as an array (now the `[packages]` table).
@@ -164,10 +184,57 @@ as skipped, like the AUR packages.
   `sudo install -D -m <mode>`; reads of unreadable files through `sudo cat`. When root is
   not `/` (tests, chroot) sudo is never used.
 
+- Unit files: each file under a module's `units/<scope>/` is tracked exactly like a
+  file-level `track` entry (same table, state, `plan`/`apply`/`status`/`fetch`/`adopt`,
+  sudo for system ones), with the repo copy in `units/` instead of `files/`:
+  `units/user/<rel>` ↔ `~/.config/systemd/user/<rel>`, `units/system/<rel>` ↔
+  `/etc/systemd/system/<rel>`. Only files present in the repo folder are tracked: the live
+  unit directories are never listed, so enable links in `*.wants/`, other units and other
+  drop-ins there are not "new live files". A live symlink at a unit file's path is
+  reported and adoptable like any tracked symlink.
+
 ### Units
+A module's own unit files live in its `units/` folder (see "Tracked files"); `[units]` is
+only the list of units to **enable**: units from `units/`, from packages, or instances of
+a template (`backup@wow.timer` for `units/user/backup@.timer`).
+
 Enabled check: `systemctl [--user] is-enabled <unit>`. Enable: `sudo systemctl enable --now`
 / `systemctl --user enable --now`. With a non-`/` root: `systemctl --root=<root> enable`
 (no `--now`, user units via `--global` is out of scope → skipped with a warning).
+
+**Reload and restart.** When the files phase writes unit files, the units phase starts,
+per scope (system, then user) with any written, with:
+
+1. `sudo systemctl daemon-reload` / `systemctl --user daemon-reload`, once, so the
+   enables below see new files;
+2. for each unit whose file or drop-in was written (`x.service` or
+   `x.service.d/*.conf` → `x.service`), in plan order, deduplicated:
+   - `.service`, `.timer`, `.path`: `systemctl [--user] is-active <unit>`; when it answers
+     `active`, `[sudo] systemctl [--user] try-restart <unit>` (a timer restart picks up a
+     new `OnCalendar=`). For a template (`backup@.timer`) the active instances are listed
+     with `systemctl [--user] list-units --state=active --plain --no-legend --no-pager
+     'backup@*.timer'` and each is restarted;
+   - other types (`.socket`, `.mount`, `.target`, …): reload only; `plan` notes them as not
+     restarted (restart by hand if needed). Files that belong to no unit (`notes.txt`,
+     `service.d/x.conf`) only trigger the reload;
+3. the enables.
+
+`plan` shows this under `units`, e.g.:
+
+```
+units
+  ~ daemon-reload (user): backup@.timer, foo.service.d/override.conf changed
+  ~ try-restart active instances of backup@.timer (user)
+  ~ try-restart foo.service (user) if active
+  + enable backup@wow.timer (user, backup)
+```
+
+Restarting is not counted as a change of its own (it only happens with file writes).
+Beware of units whose restart ends the session (`sddm.service`, a compositor's user
+service): the plan lists them before `apply` asks to proceed. With a non-`/` root there is
+no running manager: the files are written, the reload and restarts are listed as skipped
+(`target is not the live system (--root …)`). If apply stops before the units phase,
+written files stay unreloaded until the next change or a manual `daemon-reload`.
 
 ### Steps
 Run with `bash -euo pipefail -c <inline>` or `bash -euo pipefail <script>`, cwd = module
@@ -207,7 +274,8 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
 - `domus plan [--diff] [--force]` — what `apply` would do, grouped by phase: packages to
   install per source, files to write (new / content changed / mode-only `mode 644 -> 755`),
   live-changed files (warning: run `domus fetch`), conflicts, steps that will run or are
-  skipped (with the reason), units to enable or skipped. In-sync files and already-enabled
+  skipped (with the reason), unit managers to reload and units to restart (because unit
+  files are written), units to enable or skipped. In-sync files and already-enabled
   units are not listed. Unified diffs are shown only with `--diff` (or `-v`); by default
   just paths, a short description and a summary line. Exit 2 when there are packages to
   install, files to write, units to enable or conflicts; steps (which run on every apply)
@@ -244,7 +312,7 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
 - `domus adopt [<path>…] [--dry-run]` — migrate from GNU stow (or any symlink farm):
   replace live symlinks under tracked paths with real copies of what they point to. Path
   selection as for `fetch` (a path inside a tracked directory narrows the scan to it);
-  no paths = every `track` entry; a path matching no `track` entry is an error.
+  no paths = every `track` entry and unit file; a path matching none of them is an error.
   - Looked at: each component from the `track` entry down to the selected path (a
     symlinked tracked file or directory, e.g. stow's folded `~/.config/noctalia`), and
     every symlink below it when it is a real directory. `generated` paths are skipped.
@@ -277,12 +345,16 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
     config), `status` (enabled / disabled), `requires`, `after` (disabled targets
     marked), `required by` and `runs before` (enabled modules that `require` it or list
     it in `after`), `packages` (source shown unless pacman), `tracks`, `generated`,
-    `units`, `steps` (first line of an inline command, or `script <path>`);
+    `units`, `unit files`, `steps` (first line of an inline command, or `script <path>`);
   - a package (per source): `package <name> (<source>)` and each module declaring it
     with its `description`, disabled ones marked `(disabled)`;
+  - a unit: `unit <name>` with each module shipping a matching file in `units/` (the unit
+    itself, a drop-in for it, or the template of an instance: `why backup@wow.timer`
+    shows `units/user/backup@.timer`), as `unit file of <module>: <repo copy> -> <live
+    path>`, and each module listing it in `[units]` (`enabled by <module> (<scope>)`);
   - when `<name>` looks like a path (starts with `~` or `.`, or contains `/`; resolved as
-    for `fetch`): `path <path>` and each module with a `track` (or `generated`) entry
-    equal to it, above it or below it.
+    for `fetch`): `path <path>` and each module with a `track` (or `generated`) entry or a
+    unit file equal to it, above it or below it.
 
   A module and a package may share a name (`kitty`): both sections are shown. Nothing
   matched → error, exit 1; otherwise exit 0. Colors as for the other commands.

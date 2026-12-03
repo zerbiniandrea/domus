@@ -122,6 +122,123 @@ pub struct UnitSpec {
     pub scope: UnitScope,
 }
 
+/// Name of a module's unit-file folder: `units/user/…` and `units/system/…`.
+pub const UNITS_DIR: &str = "units";
+
+impl UnitScope {
+    /// `user` / `system`: the subfolder of `units/` and the word used in messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+        }
+    }
+
+    /// Where unit files of this scope live on the target: `~/.config/systemd/user` or
+    /// `/etc/systemd/system`.
+    pub fn unit_dir(self) -> TrackedPath {
+        match self {
+            Self::System => TrackedPath::Root("etc/systemd/system".into()),
+            Self::User => TrackedPath::Home(".config/systemd/user".into()),
+        }
+    }
+}
+
+impl fmt::Display for UnitScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Unit types `apply` restarts (when active) after their files change. Other types
+/// (`.socket`, `.mount`, `.target`, …) only get a `daemon-reload`.
+pub const RESTARTED_UNIT_TYPES: [&str; 3] = ["service", "timer", "path"];
+
+/// Every systemd unit type suffix.
+const UNIT_TYPES: [&str; 11] = [
+    "service",
+    "socket",
+    "device",
+    "mount",
+    "automount",
+    "swap",
+    "target",
+    "path",
+    "timer",
+    "slice",
+    "scope",
+];
+
+/// The type suffix of a unit name (`backup.timer` → `timer`), if it is a known type and the
+/// name before it is non-empty.
+pub fn unit_type(name: &str) -> Option<&str> {
+    let (stem, ty) = name.rsplit_once('.')?;
+    (!stem.is_empty() && UNIT_TYPES.contains(&ty)).then_some(ty)
+}
+
+/// Whether `name` is a template (`backup@.timer`).
+pub fn is_template(name: &str) -> bool {
+    unit_type(name).is_some()
+        && name
+            .rsplit_once('.')
+            .is_some_and(|(stem, _)| stem.ends_with('@'))
+}
+
+/// The template an instance name belongs to (`backup@wow.timer` → `backup@.timer`); `None`
+/// for non-instances and templates themselves.
+pub fn template_of(name: &str) -> Option<String> {
+    let ty = unit_type(name)?;
+    let stem = &name[..name.len() - ty.len() - 1];
+    let (prefix, instance) = stem.split_once('@')?;
+    (!prefix.is_empty() && !instance.is_empty()).then(|| format!("{prefix}@.{ty}"))
+}
+
+/// A file from a module's `units/<scope>/` folder, tracked at the same relative path under
+/// the scope's unit directory (see [`UnitScope::unit_dir`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnitFile {
+    pub scope: UnitScope,
+    /// Path below `units/<scope>/` (`backup.timer`, `sddm.service.d/override.conf`).
+    pub rel: PathBuf,
+}
+
+impl UnitFile {
+    /// The tracked path: `~/.config/systemd/user/<rel>` or `/etc/systemd/system/<rel>`.
+    pub fn tracked(&self) -> TrackedPath {
+        match self.scope.unit_dir() {
+            TrackedPath::Home(p) => TrackedPath::Home(p.join(&self.rel)),
+            TrackedPath::Root(p) => TrackedPath::Root(p.join(&self.rel)),
+        }
+    }
+
+    /// The repo copy: `<module_dir>/units/<scope>/<rel>`.
+    pub fn repo(&self, module_dir: &std::path::Path) -> PathBuf {
+        module_dir
+            .join(UNITS_DIR)
+            .join(self.scope.name())
+            .join(&self.rel)
+    }
+
+    /// `units/<scope>/<rel>`, for messages.
+    pub fn shown(&self) -> String {
+        format!("{UNITS_DIR}/{}/{}", self.scope.name(), self.rel.display())
+    }
+
+    /// The unit this file defines (`backup.timer`) or is a drop-in for
+    /// (`sddm.service.d/override.conf` → `sddm.service`); `None` for anything else.
+    pub fn unit(&self) -> Option<String> {
+        let mut parts = self.rel.components();
+        let first = parts.next()?.as_os_str().to_str()?;
+        let rest = parts.count();
+        let name = match rest {
+            0 => first,
+            1 => first.strip_suffix(".d")?,
+            _ => return None,
+        };
+        unit_type(name).map(|_| name.to_owned())
+    }
+}
+
 /// A fully parsed and validated module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
@@ -136,6 +253,8 @@ pub struct Module {
     pub track: Vec<TrackedPath>,
     pub generated: Vec<TrackedPath>,
     pub units: Vec<UnitSpec>,
+    /// Files found in the module's `units/` folder, sorted; tracked like `track` files.
+    pub unit_files: Vec<UnitFile>,
     /// Only `Prepare`, `System` and `Session` are valid keys.
     pub steps: BTreeMap<Phase, Step>,
 }
@@ -159,6 +278,13 @@ pub struct Config {
     pub modules: BTreeMap<ModuleName, Module>,
 }
 
+impl Module {
+    /// The unit file tracked at `tracked`, if `tracked` is one of this module's.
+    pub fn unit_file(&self, tracked: &TrackedPath) -> Option<&UnitFile> {
+        self.unit_files.iter().find(|u| u.tracked() == *tracked)
+    }
+}
+
 impl Config {
     /// Whether `name` is listed in the profile's `disabled`.
     pub fn is_disabled(&self, name: &ModuleName) -> bool {
@@ -179,5 +305,65 @@ impl Target {
     /// Whether this run targets the real running system (sudo and `--now` allowed).
     pub fn is_live_system(&self) -> bool {
         self.root == std::path::Path::new("/")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit_file(scope: UnitScope, rel: &str) -> UnitFile {
+        UnitFile {
+            scope,
+            rel: rel.into(),
+        }
+    }
+
+    #[test]
+    fn unit_names() {
+        assert_eq!(unit_type("backup.timer"), Some("timer"));
+        assert_eq!(unit_type(".timer"), None);
+        assert_eq!(unit_type("notes.txt"), None);
+        assert!(is_template("backup@.timer"));
+        assert!(!is_template("backup@x.timer"));
+        assert!(!is_template("backup.timer"));
+        assert_eq!(
+            template_of("backup@wow.timer").as_deref(),
+            Some("backup@.timer")
+        );
+        assert_eq!(template_of("backup@.timer"), None);
+        assert_eq!(template_of("backup.timer"), None);
+        assert_eq!(template_of("@x.timer"), None);
+    }
+
+    #[test]
+    fn unit_file_paths_and_units() {
+        let u = unit_file(UnitScope::User, "backup@.timer");
+        assert_eq!(
+            u.tracked(),
+            TrackedPath::Home(".config/systemd/user/backup@.timer".into())
+        );
+        assert_eq!(
+            u.repo(std::path::Path::new("/m")),
+            PathBuf::from("/m/units/user/backup@.timer")
+        );
+        assert_eq!(u.unit().as_deref(), Some("backup@.timer"));
+
+        let d = unit_file(UnitScope::System, "sddm.service.d/override.conf");
+        assert_eq!(
+            d.tracked(),
+            TrackedPath::Root("etc/systemd/system/sddm.service.d/override.conf".into())
+        );
+        assert_eq!(d.unit().as_deref(), Some("sddm.service"));
+        assert_eq!(d.shown(), "units/system/sddm.service.d/override.conf");
+
+        for other in [
+            "service.d/all.conf",
+            "scripts/run.sh",
+            "a.service.d/x/y.conf",
+            "README",
+        ] {
+            assert_eq!(unit_file(UnitScope::User, other).unit(), None, "{other}");
+        }
     }
 }

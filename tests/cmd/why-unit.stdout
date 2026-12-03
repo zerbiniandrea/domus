@@ -1,0 +1,3 @@
+unit sddm.service
+  unit file of sddm: modules/sddm/units/system/sddm.service.d/override.conf -> /etc/systemd/system/sddm.service.d/override.conf
+  enabled by sddm (system)

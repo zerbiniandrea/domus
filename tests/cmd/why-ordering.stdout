@@ -4,6 +4,7 @@ module sddm: Login manager
   runs before  hyprland
   packages     sddm
   units        sddm.service (system)
+  unit files   units/system/sddm.service.d/override.conf
   steps        system: systemctl set-default graphical.target …
 
 package sddm (pacman)

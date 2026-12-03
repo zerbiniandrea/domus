@@ -308,3 +308,47 @@ fn symlinked_parent_of_a_tracked_path_is_reported() {
     assert_eq!(env.snapshot(), before);
     assert!(Path::new(&env.path("root/home/me/.config")).is_symlink());
 }
+
+#[test]
+fn adopts_unit_files_but_not_other_links_in_the_unit_dir() {
+    let env = Env::new();
+    env.write("cfg/domus.toml", "");
+    env.write(
+        "cfg/modules/timers/module.toml",
+        "description = \"timers\"\n[units]\nuser = [\"foo.timer\"]\n",
+    );
+    env.write("cfg/modules/timers/units/user/foo.timer", "[Timer]\n");
+    env.write("root/home/me/stow/timers/foo.timer", "[Timer]\n");
+    let unit_dir = "root/home/me/.config/systemd/user";
+    env.link(
+        "../../../stow/timers/foo.timer",
+        &format!("{unit_dir}/foo.timer"),
+    );
+    // systemd's enable link and another app's unit: not domus's to adopt.
+    env.link(
+        "../foo.timer",
+        &format!("{unit_dir}/timers.target.wants/foo.timer"),
+    );
+    env.link(
+        "/usr/lib/other.service",
+        &format!("{unit_dir}/other.service"),
+    );
+
+    let dry = env.stdout(&["adopt", "-n", "~/.config/systemd/user"], 0);
+    assert_eq!(
+        dry,
+        "would adopt ~/.config/systemd/user/foo.timer (file, was a symlink to \
+         ../../../stow/timers/foo.timer)\n"
+    );
+    assert!(env.is_symlink(&format!("{unit_dir}/foo.timer")));
+
+    let out = env.stdout(&["adopt"], 0);
+    assert_eq!(out, dry.replacen("would adopt", "adopted", 1));
+    assert!(!env.is_symlink(&format!("{unit_dir}/foo.timer")));
+    assert_eq!(env.read(&format!("{unit_dir}/foo.timer")), "[Timer]\n");
+    assert!(env.is_symlink(&format!("{unit_dir}/timers.target.wants/foo.timer")));
+    assert!(env.is_symlink(&format!("{unit_dir}/other.service")));
+    // Equal to the repo copy: in sync, base recorded.
+    assert_eq!(env.stdout(&["status"], 0), "");
+    assert!(env.read(STATE).contains("~/.config/systemd/user/foo.timer"));
+}

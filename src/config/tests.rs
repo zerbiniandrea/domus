@@ -3,7 +3,7 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{PackageSpec, Phase, Step, TrackedPath, UnitScope, UnitSpec};
+use crate::model::{PackageSpec, Phase, Step, UnitFile, UnitScope, UnitSpec};
 
 /// A temp config dir; `files` are `(relative path, contents)`.
 fn tree(files: &[(&str, &str)]) -> TempDir {
@@ -727,4 +727,171 @@ fn loaded_config_resolves() {
         err.to_string(),
         "dependency cycle: desktop -> kitty -> desktop"
     );
+}
+
+#[test]
+fn unit_files_are_read_from_the_units_folder() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/backup/module.toml",
+            "description = \"x\"\n[units]\nuser = [\"backup@wow.timer\", \"syncthing.service\"]\n",
+        ),
+        ("modules/backup/units/user/backup@.timer", "[Timer]"),
+        ("modules/backup/units/user/backup@.service", "[Service]"),
+        (
+            "modules/backup/units/user/backup@.service.d/override.conf",
+            "[Service]",
+        ),
+        (
+            "modules/backup/units/system/sddm.service.d/override.conf",
+            "[Service]",
+        ),
+        // Payload, never scanned for modules.
+        ("modules/backup/units/user/module.toml", "not = [valid"),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let m = &config.modules[&ModuleName("backup".into())];
+    let shown: Vec<String> = m.unit_files.iter().map(UnitFile::shown).collect();
+    assert_eq!(
+        shown,
+        [
+            "units/system/sddm.service.d/override.conf",
+            "units/user/backup@.service",
+            "units/user/backup@.service.d/override.conf",
+            "units/user/backup@.timer",
+            "units/user/module.toml",
+        ]
+    );
+    assert_eq!(
+        m.unit_files[0].tracked(),
+        TrackedPath::Root("etc/systemd/system/sddm.service.d/override.conf".into())
+    );
+    assert_eq!(
+        m.unit_files[3].tracked(),
+        TrackedPath::Home(".config/systemd/user/backup@.timer".into())
+    );
+    assert_eq!(
+        m.unit_files[3].repo(&m.dir),
+        m.dir.join("units/user/backup@.timer")
+    );
+}
+
+#[test]
+fn symlink_in_units_is_an_error() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/m/module.toml", "description = \"x\""),
+        ("modules/m/units/user/real.service", "[Service]"),
+    ]);
+    std::os::unix::fs::symlink(
+        "real.service",
+        tmp.path().join("modules/m/units/user/a.service"),
+    )
+    .unwrap();
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/units/user/a.service: symlinks are not allowed in units/: put the real file here");
+}
+
+#[test]
+fn units_folder_layout_errors() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/m/module.toml", "description = \"x\""),
+        ("modules/m/units/foo.service", "[Service]"),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/units/foo.service: only `user/` and `system/` folders are allowed in units/");
+
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/m/module.toml", "description = \"x\""),
+        ("modules/m/units/user", "not a dir"),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/units/user: must be a real directory");
+}
+
+#[test]
+fn unit_listed_under_the_wrong_scope() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/m/module.toml",
+            "description = \"x\"\n[units]\nsystem = [\"a.service\", \"backup@x.timer\"]\n",
+        ),
+        ("modules/m/units/system/a.service", ""),
+        ("modules/m/units/user/backup@.timer", ""),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `units.system[1]`: `backup@.timer` is in units/user/, not units/system/; list `backup@x.timer` under `units.user`");
+}
+
+#[test]
+fn unit_file_also_in_track_of_the_same_module() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/m/module.toml",
+            "description = \"x\"\n[files]\ntrack = [\"~/.zshrc\", \"~/.config/systemd\"]\n",
+        ),
+        ("modules/m/units/user/a.service", ""),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `files.track[1]`: ~/.config/systemd overlaps ~/.config/systemd/user/a.service from units/user/a.service: unit files are tracked from units/, do not also list them in `track`");
+}
+
+#[test]
+fn two_modules_tracking_the_same_path() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[files]\ntrack = [\"~/.config/x\"]\n",
+        ),
+        (
+            "modules/b/module.toml",
+            "description = \"x\"\n[files]\ntrack = [\"~/.config/x/y\"]\n",
+        ),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"module `a` tracks ~/.config/x (files.track) and module `b` tracks ~/.config/x/y (files.track): a file can belong to one module only");
+
+    // Disabling one of them is enough.
+    fs::write(tmp.path().join("domus.toml"), "disabled = [\"a\"]").unwrap();
+    load(tmp.path()).unwrap();
+}
+
+#[test]
+fn unit_file_tracked_by_another_module() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[files]\ntrack = [\"/etc/systemd/system\"]\n",
+        ),
+        ("modules/b/module.toml", "description = \"x\""),
+        ("modules/b/units/system/sddm.service.d/override.conf", ""),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"module `a` tracks /etc/systemd/system (files.track) and module `b` tracks /etc/systemd/system/sddm.service.d/override.conf (units/system/sddm.service.d/override.conf): a file can belong to one module only");
+
+    // The same unit file in two modules.
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/a/module.toml", "description = \"x\""),
+        ("modules/a/units/user/x.timer", ""),
+        ("modules/b/module.toml", "description = \"x\""),
+        ("modules/b/units/user/x.timer", ""),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"module `a` tracks ~/.config/systemd/user/x.timer (units/user/x.timer) and module `b` tracks ~/.config/systemd/user/x.timer (units/user/x.timer): a file can belong to one module only");
+}
+
+#[test]
+fn path_generated_by_the_outer_module_may_be_tracked_by_another() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/hypr/module.toml",
+            "description = \"x\"\n[files]\ntrack = [\"~/.config/hypr\"]\ngenerated = [\"~/.config/hypr/noctalia.lua\"]\n",
+        ),
+        (
+            "modules/noctalia/module.toml",
+            "description = \"x\"\n[files]\ntrack = [\"~/.config/hypr/noctalia.lua\", \"~/.config/hyprx\"]\n",
+        ),
+    ]);
+    load(tmp.path()).unwrap();
 }

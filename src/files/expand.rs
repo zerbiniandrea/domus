@@ -10,7 +10,7 @@ use walkdir::WalkDir;
 
 use super::ops::is_missing;
 use super::privileged::escalation_for;
-use super::{EntryKind, FilesError, Privileged, Result, live_path, repo_path};
+use super::{EntryKind, FilesError, Privileged, Result, live_path, module_repo_path, repo_path};
 use crate::model::{Module, ModuleName, Target, TrackedPath};
 
 /// One tracked regular file, owned by one module.
@@ -153,8 +153,9 @@ pub fn expand_enabled<'a>(
 }
 
 /// Expands one module's `track` list into file-level entries (repo side ∪ live side),
-/// minus `generated` paths and their descendants. Symlinks and special files are
-/// skipped with a warning.
+/// minus `generated` paths and their descendants, plus one entry per file of its `units/`
+/// folder (repo side only: other files in the live unit directory are not picked up).
+/// Symlinks and special files are skipped with a warning.
 pub fn expand_module(
     module: &Module,
     target: &Target,
@@ -172,6 +173,9 @@ pub fn expand_module(
     };
     for tracked in &module.track {
         ctx.expand_tracked(tracked)?;
+    }
+    for unit in &module.unit_files {
+        ctx.expand_unit_file(&unit.tracked())?;
     }
     Ok(Expansion {
         entries: ctx.entries.into_values().collect(),
@@ -263,6 +267,23 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// A unit file: a single file, whatever the live side holds around it.
+    fn expand_unit_file(&mut self, tracked: &TrackedPath) -> Result<()> {
+        let repo = module_repo_path(self.module, tracked)?;
+        let live = live_path(self.target, tracked)?;
+        let repo_kind = kind_of(&repo, None)?;
+        let live_kind = kind_of(&live, escalation_for(self.target, &live, self.privileged))?;
+        if repo_kind.is_none() && live_kind.is_none() {
+            // Removed from the repo since the config was loaded.
+            self.warnings.push(ExpandWarning::Missing {
+                module: self.module.name.clone(),
+                tracked: tracked.clone(),
+            });
+            return Ok(());
+        }
+        self.consider(tracked, repo_kind, live_kind)
+    }
+
     /// Decides what to do with a non-directory (or mismatched) path.
     fn consider(
         &mut self,
@@ -305,7 +326,7 @@ impl Ctx<'_> {
         let entry = FileEntry {
             module: module(),
             tracked: tracked.clone(),
-            repo: repo_path(&self.module.dir, tracked)?,
+            repo: module_repo_path(self.module, tracked)?,
             live: live_path(self.target, tracked)?,
         };
         self.entries.insert(tracked.clone(), entry);
@@ -408,6 +429,7 @@ mod tests {
             track: track.iter().map(parse).collect(),
             generated: generated.iter().map(parse).collect(),
             units: Vec::new(),
+            unit_files: Vec::new(),
             steps: BTreeMap::new(),
         }
     }
@@ -609,10 +631,72 @@ mod tests {
             "~/.config/shared is tracked by both `a` and `b`"
         );
 
-        // Overlapping tracked dirs are fine as long as no file is claimed twice.
+        // At this level, overlapping tracked dirs only fail when a file is claimed twice
+        // (config loading already rejects any overlap between enabled modules).
         put(&c.dir.join("files/home/.config/other"), "x", 0o644);
         let ok = expand_enabled([&b, &c], &t, &fake).unwrap();
         assert_eq!(tracked(&ok), ["~/.config/shared", "~/.config/other"]);
         assert_eq!(fake.calls(), vec![]);
+    }
+
+    #[test]
+    fn unit_files_are_tracked_from_the_repo_side_only() {
+        use crate::model::{UnitFile, UnitScope};
+        let tmp = tempfile::tempdir().unwrap();
+        let t = target(tmp.path());
+        let mut m = module("m", tmp.path(), &[], &[]);
+        for (scope, rel) in [
+            (UnitScope::User, "backup.timer"),
+            (UnitScope::User, "backup.service.d/override.conf"),
+            (UnitScope::User, "linked.timer"),
+            (UnitScope::System, "sddm.service.d/override.conf"),
+        ] {
+            put(
+                &m.dir.join("units").join(scope.name()).join(rel),
+                "x",
+                0o644,
+            );
+            m.unit_files.push(UnitFile {
+                scope,
+                rel: rel.into(),
+            });
+        }
+        let live = tmp.path().join("home/test/.config/systemd/user");
+        put(&live.join("backup.timer"), "old", 0o644);
+        // Live-only files around them are not picked up: enable links, other units.
+        fs::create_dir_all(live.join("timers.target.wants")).unwrap();
+        symlink(
+            "../backup.timer",
+            live.join("timers.target.wants/backup.timer"),
+        )
+        .unwrap();
+        put(&live.join("other.service"), "x", 0o644);
+        put(&live.join("backup.service.d/local.conf"), "x", 0o644);
+        // A stow link where a unit file belongs: reported, adoptable.
+        symlink("/nowhere", live.join("linked.timer")).unwrap();
+
+        let e = expand_module(&m, &t, &FakePrivileged::default()).unwrap();
+        assert_eq!(
+            tracked(&e),
+            [
+                "~/.config/systemd/user/backup.service.d/override.conf",
+                "~/.config/systemd/user/backup.timer",
+                "/etc/systemd/system/sddm.service.d/override.conf",
+            ]
+        );
+        assert_eq!(e.entries[1].repo, m.dir.join("units/user/backup.timer"));
+        assert_eq!(e.entries[1].live, live.join("backup.timer"));
+        assert_eq!(
+            e.entries[2].repo,
+            m.dir.join("units/system/sddm.service.d/override.conf")
+        );
+        assert_eq!(
+            e.warnings,
+            [ExpandWarning::Symlink {
+                module: m.name.clone(),
+                tracked: TrackedPath::Home(".config/systemd/user/linked.timer".into()),
+                side: Side::Live,
+            }]
+        );
     }
 }

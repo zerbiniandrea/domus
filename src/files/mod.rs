@@ -4,8 +4,8 @@
 //!
 //! The typical flow for a caller (plan / apply / status / fetch):
 //!
-//! 1. [`expand_enabled`] turns every enabled module's `track` list into file-level
-//!    [`FileEntry`]s (and [`ExpandWarning`]s to report).
+//! 1. [`expand_enabled`] turns every enabled module's `track` list and `units/` files into
+//!    file-level [`FileEntry`]s (and [`ExpandWarning`]s to report).
 //! 2. [`State::load`] reads the per-file base hashes.
 //! 3. [`inspect`] reads both sides of an entry and classifies it into a [`Status`].
 //! 4. [`write_live`] / [`write_repo`] (or [`apply`] / [`fetch`]) copy one side over the
@@ -31,7 +31,9 @@ pub use error::FilesError;
 pub use expand::{ExpandWarning, Expansion, FileEntry, Side, expand_enabled, expand_module};
 pub use hash::{FileContent, FileHash};
 pub use ops::{apply, fetch, read_live, read_repo, write_live, write_repo};
-pub use paths::{home_in_root, live_path, repo_path, tracked_from_live, tracked_from_repo};
+pub use paths::{
+    home_in_root, live_path, module_repo_path, repo_path, tracked_from_live, tracked_from_repo,
+};
 pub use privileged::{EntryKind, Privileged, Sudo};
 pub use state::{STATE_VERSION, State, StateEntry, state_path};
 pub use sync::{ConflictReason, Inspection, Status, classify, inspect};

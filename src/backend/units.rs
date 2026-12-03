@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use crate::model::{Target, UnitScope, UnitSpec};
 
 use super::error::BackendError;
-use super::runner::{Cmd, CommandRunner, checked_interactive};
+use super::runner::{Cmd, CommandRunner, checked_interactive, checked_output};
 
 /// Checks and enables systemd units.
 pub trait UnitBackend {
@@ -68,12 +68,16 @@ impl<'a> Systemctl<'a> {
 
     /// `systemctl` with the scope / root selector.
     fn systemctl(&self, unit: &UnitSpec, sudo: bool) -> Cmd {
+        self.scoped(unit.scope, sudo)
+    }
+
+    fn scoped(&self, scope: UnitScope, sudo: bool) -> Cmd {
         if !self.target.is_live_system() {
             let mut root = OsString::from("--root=");
             root.push(&self.target.root);
             return Cmd::new("systemctl").arg(root);
         }
-        match unit.scope {
+        match scope {
             UnitScope::System if sudo => Cmd::new("sudo").arg("systemctl"),
             UnitScope::System => Cmd::new("systemctl"),
             UnitScope::User => Cmd::new("systemctl").arg("--user"),
@@ -109,6 +113,86 @@ impl<'a> Systemctl<'a> {
                 command: cmd.to_string(),
                 output: output.stdout,
             }),
+        }
+    }
+
+    /// Why unit files of `scope` cannot be reloaded or restarted for this target: only the
+    /// running managers of the live system can.
+    pub fn reload_skip_reason_for(target: &Target) -> Option<String> {
+        (!target.is_live_system()).then(|| {
+            format!(
+                "target is not the live system (--root {})",
+                target.root.display()
+            )
+        })
+    }
+
+    /// `systemctl [--user] daemon-reload` (`sudo` for the system manager), attached to the
+    /// terminal.
+    pub fn daemon_reload(&self, scope: UnitScope) -> Result<(), BackendError> {
+        self.check_live()?;
+        checked_interactive(self.runner, &self.scoped(scope, true).arg("daemon-reload"))
+    }
+
+    /// Whether `unit` is active (`systemctl [--user] is-active` answers `active`).
+    pub fn is_active(&self, scope: UnitScope, unit: &str) -> Result<bool, BackendError> {
+        self.check_live()?;
+        let cmd = self.scoped(scope, false).args(["is-active", unit]);
+        let output = self.runner.output(&cmd)?;
+        Ok(output.stdout.lines().next().map(str::trim) == Some("active"))
+    }
+
+    /// The active instances of `template` (`backup@.timer` → `backup@daily.timer`, …), from
+    /// `systemctl [--user] list-units --state=active 'backup@*.timer'`.
+    pub fn active_instances(
+        &self,
+        scope: UnitScope,
+        template: &str,
+    ) -> Result<Vec<String>, BackendError> {
+        self.check_live()?;
+        let Some((prefix, ty)) = template.rsplit_once("@.") else {
+            return Ok(Vec::new());
+        };
+        let pattern = format!("{prefix}@*.{ty}");
+        let cmd = self.scoped(scope, false).args([
+            "list-units",
+            "--state=active",
+            "--plain",
+            "--no-legend",
+            "--no-pager",
+            pattern.as_str(),
+        ]);
+        let stdout = checked_output(self.runner, &cmd)?.stdout;
+        let start = format!("{prefix}@");
+        let end = format!(".{ty}");
+        Ok(stdout
+            .lines()
+            .filter_map(|line| {
+                line.split_whitespace()
+                    .find(|w| w.starts_with(&start) && w.ends_with(&end))
+            })
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// `systemctl [--user] try-restart <unit>` (`sudo` for system units), attached to the
+    /// terminal.
+    pub fn try_restart(&self, scope: UnitScope, unit: &str) -> Result<(), BackendError> {
+        self.check_live()?;
+        checked_interactive(
+            self.runner,
+            &self.scoped(scope, true).args(["try-restart", unit]),
+        )
+    }
+
+    fn check_live(&self) -> Result<(), BackendError> {
+        if self.target.is_live_system() {
+            Ok(())
+        } else {
+            Err(BackendError::UnsupportedRoot {
+                message: "reloading and restarting units needs the live system",
+                root: self.target.root.clone(),
+            })
         }
     }
 
@@ -343,5 +427,67 @@ mod tests {
             err.to_string(),
             "`sudo systemctl enable --now x.service` failed (exit code 1)"
         );
+    }
+
+    #[test]
+    fn reload_and_restart_commands() {
+        let target = target("/");
+        let fake = FakeRunner::new()
+            .with(
+                "systemctl --user is-active a.service",
+                Reply::exit(0, "active\n", ""),
+            )
+            .with(
+                "systemctl is-active b.service",
+                Reply::exit(3, "inactive\n", ""),
+            )
+            .with(
+                "systemctl --user list-units --state=active --plain --no-legend --no-pager \
+                 'backup@*.timer'",
+                Reply::ok(
+                    "backup@daily.timer  loaded active waiting Backup daily\n\
+                     backup@wow.timer    loaded active waiting Backup wow\n",
+                ),
+            );
+        let s = Systemctl::new(&fake, &target);
+        assert_eq!(Systemctl::reload_skip_reason_for(&target), None);
+        s.daemon_reload(UnitScope::User).unwrap();
+        s.daemon_reload(UnitScope::System).unwrap();
+        assert!(s.is_active(UnitScope::User, "a.service").unwrap());
+        assert!(!s.is_active(UnitScope::System, "b.service").unwrap());
+        assert_eq!(
+            s.active_instances(UnitScope::User, "backup@.timer")
+                .unwrap(),
+            ["backup@daily.timer", "backup@wow.timer"]
+        );
+        s.try_restart(UnitScope::User, "a.service").unwrap();
+        s.try_restart(UnitScope::System, "b.service").unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            [
+                "systemctl --user daemon-reload",
+                "sudo systemctl daemon-reload",
+                "systemctl --user is-active a.service",
+                "systemctl is-active b.service",
+                "systemctl --user list-units --state=active --plain --no-legend --no-pager \
+                 'backup@*.timer'",
+                "systemctl --user try-restart a.service",
+                "sudo systemctl try-restart b.service",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_reloads_under_another_root() {
+        let target = target("/mnt");
+        let fake = FakeRunner::new();
+        let s = Systemctl::new(&fake, &target);
+        assert_eq!(
+            Systemctl::reload_skip_reason_for(&target).unwrap(),
+            "target is not the live system (--root /mnt)"
+        );
+        assert!(s.daemon_reload(UnitScope::System).is_err());
+        assert!(s.is_active(UnitScope::System, "x.service").is_err());
+        assert_eq!(fake.command_lines(), Vec::<String>::new());
     }
 }

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
 
-use crate::model::{Config, Module, ModuleName, Profile, Source};
+use crate::model::{Config, Module, ModuleName, Profile, Source, TrackedPath, UNITS_DIR};
 
 /// File name of the machine profile, at the config root.
 pub const PROFILE_FILE: &str = "domus.toml";
@@ -25,6 +25,8 @@ pub const MODULES_DIR: &str = "modules";
 pub const MODULE_FILE: &str = "module.toml";
 /// A module's tracked-file payload directory; never scanned for modules.
 pub const FILES_DIR: &str = "files";
+/// A module's payload folders: never scanned for modules.
+const PAYLOAD_DIRS: [&str; 2] = [FILES_DIR, UNITS_DIR];
 
 /// Why a config directory could not be loaded.
 #[derive(Debug, thiserror::Error)]
@@ -105,6 +107,21 @@ pub enum ConfigError {
         /// The enabled modules listing AUR packages, sorted.
         modules: Vec<ModuleName>,
     },
+    /// A module's `units/` folder has something other than unit files in `user/` and
+    /// `system/`.
+    #[error("{}: {message}", path.display())]
+    UnitsLayout { path: PathBuf, message: String },
+    /// Two enabled modules track the same file (or one tracks a directory containing a
+    /// path the other tracks).
+    #[error(
+        "module `{}` tracks {} ({}) and module `{}` tracks {} ({}): a file can belong to one \
+         module only",
+        first.module, first.path, first.via, second.module, second.path, second.via
+    )]
+    Overlap {
+        first: Box<Claim>,
+        second: Box<Claim>,
+    },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -115,6 +132,15 @@ pub enum ConfigError {
         /// What is wrong, quoting the value where useful.
         message: String,
     },
+}
+
+/// A path a module tracks, and where it comes from (for [`ConfigError::Overlap`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    pub module: ModuleName,
+    pub path: TrackedPath,
+    /// `files.track` or `units/<scope>/<rel>`.
+    pub via: String,
 }
 
 /// "module `a` lists" / "modules `a`, `b` list".
@@ -157,6 +183,7 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
     check_after_targets(&modules)?;
     check_disabled(&profile_path, &profile.disabled, &modules)?;
     check_aur_helper(&profile_path, &profile, &modules)?;
+    check_overlaps(&profile, &modules)?;
 
     Ok(Config {
         dir,
@@ -233,7 +260,7 @@ fn is_skipped_dir(entry: &walkdir::DirEntry) -> bool {
     if name.as_encoded_bytes().starts_with(b".") {
         return true;
     }
-    name == FILES_DIR
+    PAYLOAD_DIRS.iter().any(|d| name == *d)
         && entry
             .path()
             .parent()
@@ -297,6 +324,51 @@ fn check_aur_helper(
             modules: listing,
         })
     }
+}
+
+/// No path may be claimed by two enabled modules, through `track` or `units/`: equal paths,
+/// or one inside the other (a tracked directory containing another module's file). A path
+/// inside one of the outer module's `generated` entries is not claimed by it, so it may
+/// belong to another module.
+fn check_overlaps(
+    profile: &Profile,
+    modules: &BTreeMap<ModuleName, Module>,
+) -> Result<(), ConfigError> {
+    let enabled: Vec<&Module> = modules
+        .values()
+        .filter(|m| !profile.disabled.contains(&m.name))
+        .collect();
+    let claims: Vec<(&Module, Claim)> = enabled
+        .iter()
+        .flat_map(|m| {
+            let tracks = m.track.iter().map(|t| Claim {
+                module: m.name.clone(),
+                path: t.clone(),
+                via: "files.track".to_owned(),
+            });
+            let units = m.unit_files.iter().map(|u| Claim {
+                module: m.name.clone(),
+                path: u.tracked(),
+                via: u.shown(),
+            });
+            tracks.chain(units).map(move |c| (*m, c))
+        })
+        .collect();
+    let covers = |outer: &(&Module, Claim), inner: &Claim| {
+        inner.path.is_within(&outer.1.path)
+            && !outer.0.generated.iter().any(|g| inner.path.is_within(g))
+    };
+    for (i, a) in claims.iter().enumerate() {
+        for b in &claims[i + 1..] {
+            if a.0.name != b.0.name && (covers(a, &b.1) || covers(b, &a.1)) {
+                return Err(ConfigError::Overlap {
+                    first: Box::new(a.1.clone()),
+                    second: Box::new(b.1.clone()),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Find every module folder under `root`, keyed (and thus sorted) by module name.

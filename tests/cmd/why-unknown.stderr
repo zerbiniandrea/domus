@@ -1,1 +1,1 @@
-error: nothing named `nope`: not a module, a package or a tracked path
+error: nothing named `nope`: not a module, a package, a unit or a tracked path
