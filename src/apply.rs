@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, bail};
 use crate::backend::{
     CommandRunner, StepContext, StepOutcome, Systemctl, UnitBackend, package_backend, run_step,
 };
-use crate::files::{Privileged, State, write_live};
+use crate::files::{Privileged, Side, State, write_live};
 use crate::model::{Config, Target, UnitScope};
 use crate::plan::{FileAction, Plan, StepPlan, UnitAction};
 
@@ -136,6 +136,20 @@ impl Run<'_, '_> {
             } else {
                 ""
             };
+            let changed = f
+                .inspection
+                .changed_side(&f.entry, self.ctx.target, self.ctx.privileged)
+                .with_context(|| format!("cannot re-check {}", f.entry.tracked))?;
+            // A file missing at plan time ("new") that exists now was most likely
+            // installed as a default by a package from the packages phase: replace it.
+            if changed == Some(Side::Live) && f.inspection.live.is_none() {
+                tracing::info!("replacing {} created during apply", f.entry.tracked);
+            } else if let Some(side) = changed {
+                bail!(
+                    "{} changed since the plan was made ({side} side); run `domus apply` again",
+                    f.entry.tracked
+                );
+            }
             self.say(format_args!("==> writing {}{how}", f.entry.tracked))?;
             let hash = write_live(&f.entry, self.ctx.target, content, self.ctx.privileged)
                 .with_context(|| format!("cannot write {}", f.entry.tracked))?;
@@ -292,33 +306,151 @@ mod tests {
         assert!(o.out.contains("writing ~/.config/app/new"));
     }
 
-    #[test]
-    fn writes_the_planned_content_not_a_reread() {
-        let mut w = World::new();
-        track_home(w.module("m"), ".config/x");
-        w.repo("m", ".config/x", "planned\n", 0o644);
-        let order = w.order();
-        let target = w.target();
-        let mut state = State::default();
-        let runner = FakeRunner::new();
-        let plan = build(&PlanInput {
+    fn plan_only(w: &World, runner: &FakeRunner, state: &State) -> Plan {
+        build(&PlanInput {
             config: &w.config,
-            order: &order,
-            target: &target,
-            state: &state,
-            runner: &runner,
+            order: &w.order(),
+            target: &w.target(),
+            state,
+            runner,
             privileged: &NoPrivileged::default(),
             wayland_display: None,
             force: false,
         })
-        .unwrap();
-        // The repo changes after planning: apply still writes what was shown.
-        w.repo("m", ".config/x", "later\n", 0o644);
+        .unwrap()
+    }
+
+    #[test]
+    fn writes_the_planned_content() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "planned\n", 0o644);
+        let target = w.target();
+        let mut state = State::default();
+        let runner = FakeRunner::new();
+        let plan = plan_only(&w, &runner, &state);
         let o = apply_plan(&w, &plan, &runner, &target, &mut state);
         o.result.unwrap();
         assert_eq!(
             fs::read_to_string(w.live_path(".config/x")).unwrap(),
             "planned\n"
+        );
+    }
+
+    /// Two files, `a` then `b`, both repo-changed; the plan is built, then `edit` runs
+    /// (as if during the confirmation prompt), then the plan is executed.
+    fn stale_after(edit: impl FnOnce(&World)) -> (World, Outcome) {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/app");
+        w.repo("m", ".config/app/a", "a new\n", 0o644);
+        w.repo("m", ".config/app/b", "b new\n", 0o644);
+        w.live(".config/app/a", "a old\n", 0o644);
+        w.live(".config/app/b", "b old\n", 0o644);
+        let target = w.target();
+        let mut state = State::default();
+        for (rel, data) in [(".config/app/a", "a old\n"), (".config/app/b", "b old\n")] {
+            state.record(
+                &home(rel),
+                FileContent::new(data.as_bytes().to_vec(), 0o644).hash(),
+            );
+        }
+        let runner = FakeRunner::new();
+        let plan = plan_only(&w, &runner, &state);
+        assert_eq!(plan.summary().writes, 2);
+        edit(&w);
+        let o = apply_plan(&w, &plan, &runner, &target, &mut state);
+        (w, o)
+    }
+
+    #[test]
+    fn live_edit_after_planning_stops_before_writing_it() {
+        let (w, o) = stale_after(|w| {
+            w.live(".config/app/b", "edited meanwhile\n", 0o644);
+        });
+        let err = format!("{:#}", o.result.unwrap_err());
+        assert_eq!(
+            err,
+            "~/.config/app/b changed since the plan was made (live side); \
+             run `domus apply` again"
+        );
+        // The edit survives; the file before it was written and is in the saved state.
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/app/b")).unwrap(),
+            "edited meanwhile\n"
+        );
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/app/a")).unwrap(),
+            "a new\n"
+        );
+        assert_eq!(
+            o.state.base(&home(".config/app/a")),
+            Some(&FileContent::new(b"a new\n".to_vec(), 0o644).hash())
+        );
+        assert_eq!(
+            o.state.base(&home(".config/app/b")),
+            Some(&FileContent::new(b"b old\n".to_vec(), 0o644).hash())
+        );
+    }
+
+    #[test]
+    fn repo_edit_after_planning_stops_before_writing_it() {
+        let (w, o) = stale_after(|w| {
+            w.repo("m", ".config/app/a", "later\n", 0o644);
+        });
+        let err = format!("{:#}", o.result.unwrap_err());
+        assert!(err.contains("~/.config/app/a changed since the plan was made (repo side)"));
+        // Nothing was written.
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/app/a")).unwrap(),
+            "a old\n"
+        );
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/app/b")).unwrap(),
+            "b old\n"
+        );
+    }
+
+    #[test]
+    fn live_file_created_after_planning_is_replaced() {
+        // Missing at plan time ("new"), created before the write (e.g. a package
+        // default from the packages phase): the planned content replaces it.
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "repo\n", 0o644);
+        let target = w.target();
+        let mut state = State::default();
+        let runner = FakeRunner::new();
+        let plan = plan_only(&w, &runner, &state);
+        w.live(".config/x", "package default\n", 0o644);
+        let o = apply_plan(&w, &plan, &runner, &target, &mut state);
+        assert_eq!(o.result.unwrap().files, 1);
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "repo\n"
+        );
+        assert_eq!(
+            o.state.base(&home(".config/x")),
+            Some(&FileContent::new(b"repo\n".to_vec(), 0o644).hash())
+        );
+    }
+
+    #[test]
+    fn new_file_still_stops_when_the_repo_changed() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "repo\n", 0o644);
+        let target = w.target();
+        let mut state = State::default();
+        let runner = FakeRunner::new();
+        let plan = plan_only(&w, &runner, &state);
+        w.live(".config/x", "package default\n", 0o644);
+        w.repo("m", ".config/x", "later\n", 0o644);
+        let o = apply_plan(&w, &plan, &runner, &target, &mut state);
+        let err = o.result.unwrap_err().to_string();
+        assert!(err.contains("(repo side)"), "{err}");
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "package default\n"
         );
     }
 

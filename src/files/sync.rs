@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use super::{FileContent, FileEntry, FileHash, Privileged, Result, State, read_live, read_repo};
+use super::{
+    FileContent, FileEntry, FileHash, Privileged, Result, Side, State, read_live, read_repo,
+};
 use crate::model::Target;
 
 /// Why a file is in conflict.
@@ -119,6 +121,30 @@ impl Inspection {
             return None;
         }
         self.repo_hash().filter(|r| self.base.as_ref() != Some(r))
+    }
+
+    /// Re-reads both sides of `entry` and returns the first one whose hash no longer
+    /// matches this inspection (repo first), or `None` when both are unchanged.
+    ///
+    /// `apply` and `fetch` call this right before writing, so a file edited after it was
+    /// inspected (e.g. while the confirmation prompt was open) is never overwritten blindly.
+    pub fn changed_side(
+        &self,
+        entry: &FileEntry,
+        target: &Target,
+        privileged: &dyn Privileged,
+    ) -> Result<Option<Side>> {
+        if read_repo(entry)?.as_ref().map(FileContent::hash) != self.repo_hash() {
+            return Ok(Some(Side::Repo));
+        }
+        if read_live(entry, target, privileged)?
+            .as_ref()
+            .map(FileContent::hash)
+            != self.live_hash()
+        {
+            return Ok(Some(Side::Live));
+        }
+        Ok(None)
     }
 }
 
@@ -240,5 +266,35 @@ mod tests {
         assert_eq!(i.status, Status::RepoChanged);
         assert_eq!(i.base_to_record(), None);
         assert_eq!(i.live.unwrap().data, b"same\n");
+    }
+
+    #[test]
+    fn changed_side_detects_edits_after_inspection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = target(tmp.path());
+        let tracked = TrackedPath::Home(".config/a".into());
+        let entry = FileEntry {
+            module: ModuleName("m".into()),
+            repo: repo_path(&tmp.path().join("m"), &tracked).unwrap(),
+            live: live_path(&t, &tracked).unwrap(),
+            tracked,
+        };
+        let fake = FakePrivileged::default();
+        put(&entry.repo, "r\n", 0o644);
+        put(&entry.live, "l\n", 0o644);
+        let i = inspect(&entry, &t, &State::default(), &fake).unwrap();
+        assert_eq!(i.changed_side(&entry, &t, &fake).unwrap(), None);
+
+        // Mode-only change of the live side.
+        put(&entry.live, "l\n", 0o600);
+        assert_eq!(i.changed_side(&entry, &t, &fake).unwrap(), Some(Side::Live));
+        put(&entry.live, "l\n", 0o644);
+        // Live side removed.
+        std::fs::remove_file(&entry.live).unwrap();
+        assert_eq!(i.changed_side(&entry, &t, &fake).unwrap(), Some(Side::Live));
+        put(&entry.live, "l\n", 0o644);
+        // Repo side edited.
+        put(&entry.repo, "r2\n", 0o644);
+        assert_eq!(i.changed_side(&entry, &t, &fake).unwrap(), Some(Side::Repo));
     }
 }

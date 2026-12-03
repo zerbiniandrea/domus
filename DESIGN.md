@@ -174,11 +174,19 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   are conflicts, unless `--force`, which writes the repo side over them. Then asks
   `Proceed? [y/N]` unless `--yes` (stdin not a terminal and no `--yes` → error); no
   prompt when there is nothing to execute. Executes phases in order, module by module in
-  resolved order within each phase, writing exactly the content shown in the plan. Stops
+  resolved order within each phase, writing exactly the content shown in the plan. Right
+  before writing a file it re-reads both sides and compares their hashes with the ones the
+  plan was built from; if either changed (e.g. edited while the prompt was open) it stops
+  with `<path> changed since the plan was made (<side> side); run `domus apply` again`.
+  Exception: a live file that was missing at plan time ("new") and exists now is replaced
+  (info log `replacing <path> created during apply`), since it is most likely a default
+  installed by a package in the packages phase; the repo side is still checked. Stops
   on the first error; the state is saved anyway with every file written so far plus the
   bases of files found in sync.
 - `domus status [--diff]` — one line per tracked file that is not in sync
-  (repo-changed / live-changed / conflict), plus expansion warnings. Prints nothing when
+  (repo-changed / live-changed / conflict), plus expansion warnings. Expansion warnings
+  (symlinks, special files, kind mismatches) are printed once, by the command's own
+  output (`plan`/`apply` under `files`, `status`, `fetch`), never also as log lines. Prints nothing when
   everything is in sync. Exit 0 when all in sync, 2 otherwise.
 - `domus fetch [<path>…] [--force]` — copy live-changed files back into the repo and
   record their bases. Paths may be `~/…`, absolute, or relative to the current directory;
@@ -186,7 +194,10 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   `~/x` works). A path naming a tracked directory selects every tracked file under it; a
   path matching no tracked file is an error. If any selected file is in conflict, nothing
   is fetched (exit 1) unless `--force`, which copies live over repo. Repo-changed files are
-  left alone (with a note when named explicitly).
+  left alone (with a note when named explicitly). Like `apply`, each file is re-checked
+  right before it is written (the live content copied must be the one classified, the repo
+  copy must still have its classified hash); otherwise fetch stops there (exit 1) and saves
+  the state of what was fetched so far.
 
 ## Out of scope for milestone 1
 Disable/undo, generated meta-packages, line edits, `adopt`, `why`, secrets, handlers,
