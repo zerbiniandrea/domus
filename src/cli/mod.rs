@@ -3,6 +3,7 @@
 //! Exit codes: `0` success / nothing to do / all in sync; `2` (`plan`, `status`) there are
 //! changes or out-of-sync files; `1` errors (printed as `error: <cause chain>`).
 
+pub mod adopt;
 pub mod fetch;
 pub mod render;
 
@@ -79,6 +80,15 @@ pub enum Command {
         /// For conflicting files, copy live over repo instead of refusing
         #[arg(long)]
         force: bool,
+    },
+    /// Replace live symlinks (e.g. from GNU stow) under tracked paths with real files
+    Adopt {
+        /// Only these files or directories (~/…, absolute, or relative to the current
+        /// directory; absolute paths are inside --root)
+        paths: Vec<PathBuf>,
+        /// Show what would be done without writing anything
+        #[arg(short = 'n', long)]
+        dry_run: bool,
     },
 }
 
@@ -162,6 +172,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Apply { yes, force, diff } => cmd_apply(&ws, opts(*diff), *yes, *force),
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
         Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
+        Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
     }
 }
 
@@ -319,6 +330,31 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
     )?;
     if fetched == 0 {
         println!("Nothing to fetch.");
+    }
+    Ok(Outcome::Clean)
+}
+
+fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool) -> Result<Outcome> {
+    let cwd = std::env::current_dir().context("cannot get the current directory")?;
+    let tracked = paths
+        .iter()
+        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .collect::<Result<Vec<_>>>()?;
+    let modules = enabled_modules(&ws.config, &ws.order)?;
+    let mut state = ws.state()?;
+    let adopted = adopt::adopt(
+        &adopt::AdoptInput {
+            modules: &modules,
+            target: &ws.target,
+            privileged: &Sudo,
+            paths: &tracked,
+            dry_run,
+        },
+        &mut state,
+        &mut io::stdout().lock(),
+    )?;
+    if adopted == 0 {
+        println!("Nothing to adopt.");
     }
     Ok(Outcome::Clean)
 }

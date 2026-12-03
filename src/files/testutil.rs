@@ -34,6 +34,15 @@ pub(crate) enum Call {
         mode: u32,
         data: Vec<u8>,
     },
+    MakeDir {
+        dir: PathBuf,
+        mode: u32,
+    },
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    RemoveSymlink(PathBuf),
 }
 
 /// A [`Privileged`] that never touches the system: it records calls and serves canned
@@ -77,6 +86,29 @@ impl Privileged for FakePrivileged {
             mode,
             data,
         });
+        Ok(())
+    }
+
+    fn make_dir(&self, dir: &Path, mode: u32) -> Result<()> {
+        self.calls.borrow_mut().push(Call::MakeDir {
+            dir: dir.to_path_buf(),
+            mode,
+        });
+        Ok(())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        self.calls.borrow_mut().push(Call::Rename {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+        });
+        Ok(())
+    }
+
+    fn remove_symlink(&self, path: &Path) -> Result<()> {
+        self.calls
+            .borrow_mut()
+            .push(Call::RemoveSymlink(path.to_path_buf()));
         Ok(())
     }
 }

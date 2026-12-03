@@ -38,6 +38,14 @@ pub trait Privileged {
     /// Installs `src` at `dest` with `mode`, creating parent directories
     /// (`install -D -m <mode> <src> <dest>`).
     fn install(&self, src: &Path, dest: &Path, mode: u32) -> Result<()>;
+    /// Creates the directory `dir` (and missing parents) with `mode`
+    /// (`install -d -m <mode> <dir>`).
+    fn make_dir(&self, dir: &Path, mode: u32) -> Result<()>;
+    /// Renames `from` to `to`, replacing `to` itself if it is a file or symlink, never
+    /// moving into it (`mv -T <from> <to>`).
+    fn rename(&self, from: &Path, to: &Path) -> Result<()>;
+    /// Removes the symlink at `path` (`rm <path>`; refuses directories).
+    fn remove_symlink(&self, path: &Path) -> Result<()>;
 }
 
 /// The real [`Privileged`]: shells out to `sudo` (`find`, `cat`, `install`, `test`).
@@ -184,6 +192,34 @@ impl Privileged for Sudo {
             dest.as_os_str(),
         ])
         .map(drop)
+    }
+
+    fn make_dir(&self, dir: &Path, mode: u32) -> Result<()> {
+        let mode = format!("{mode:o}");
+        Self::checked(&[
+            "install".as_ref(),
+            "-d".as_ref(),
+            "-m".as_ref(),
+            mode.as_ref(),
+            "--".as_ref(),
+            dir.as_os_str(),
+        ])
+        .map(drop)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
+        Self::checked(&[
+            "mv".as_ref(),
+            "-T".as_ref(),
+            "--".as_ref(),
+            from.as_os_str(),
+            to.as_os_str(),
+        ])
+        .map(drop)
+    }
+
+    fn remove_symlink(&self, path: &Path) -> Result<()> {
+        Self::checked(&["rm".as_ref(), "--".as_ref(), path.as_os_str()]).map(drop)
     }
 }
 
