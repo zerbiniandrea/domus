@@ -32,12 +32,12 @@ fn load_err(tmp: &TempDir) -> String {
 #[test]
 fn happy_path_full_module() {
     let tmp = tree(&[
-        (
-            "domus.toml",
-            "disabled = [\"sddm\"]\naur_helper = \"paru\"\n",
-        ),
+        ("domus.toml", "aur_helper = \"paru\"\n"),
         ("modules/desktop/module.toml", r#"description = "Group""#),
-        ("modules/sddm/module.toml", r#"description = "Login""#),
+        (
+            "modules/sddm/module.toml",
+            "description = \"Login\"\ndisabled = true\n",
+        ),
         (
             "modules/wm/noctalia/module.toml",
             r#"
@@ -68,9 +68,14 @@ session = { script = "scripts/session.sh" }
     let config = load(tmp.path()).unwrap();
     let root = tmp.path().canonicalize().unwrap();
     assert_eq!(config.dir, root);
-    assert_eq!(config.profile.disabled, [ModuleName("sddm".into())]);
+    assert!(config.modules[&ModuleName("sddm".into())].disabled);
     assert!(config.is_disabled(&ModuleName("sddm".into())));
     assert!(!config.is_disabled(&ModuleName("desktop".into())));
+    assert!(!config.is_disabled(&ModuleName("ghost".into())));
+    assert_eq!(
+        config.disabled().collect::<Vec<_>>(),
+        [&ModuleName("sddm".into())]
+    );
     assert_eq!(config.modules.len(), 3);
 
     let desktop = &config.modules[&ModuleName("desktop".into())];
@@ -135,7 +140,7 @@ session = { script = "scripts/session.sh" }
 fn missing_modules_dir_means_no_modules() {
     let tmp = tree(&[("domus.toml", "")]);
     let config = load(tmp.path()).unwrap();
-    assert_eq!(config.profile.disabled, []);
+    assert_eq!(config.profile, Profile::default());
     assert_eq!(config.modules.len(), 0);
 }
 
@@ -163,23 +168,14 @@ fn missing_profile() {
 
 #[test]
 fn profile_unknown_key() {
-    let tmp = tree(&[("domus.toml", "disabled = []\nmodules = []\n")]);
+    let tmp = tree(&[("domus.toml", "aur_helper = \"paru\"\nmodules = []\n")]);
     insta::assert_snapshot!(load_err(&tmp), @r"
     invalid [CONFIG]/domus.toml: TOML parse error at line 2, column 1
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected `disabled` or `aur_helper`
+    unknown field `modules`, expected `aur_helper`
     ");
-}
-
-#[test]
-fn profile_empty_module_name() {
-    let tmp = tree(&[
-        ("domus.toml", r#"disabled = ["a", ""]"#),
-        ("modules/a/module.toml", r#"description = "x""#),
-    ]);
-    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: module name must not be empty");
 }
 
 #[test]
@@ -211,11 +207,12 @@ fn profile_aur_helper_must_be_a_plain_command() {
 #[test]
 fn aur_packages_need_aur_helper() {
     let aur = "description = \"x\"\n[packages]\naur = [\"p\"]\n";
+    let off = "description = \"x\"\ndisabled = true\n[packages]\naur = [\"p\"]\n";
     let tmp = tree(&[
-        ("domus.toml", r#"disabled = ["off"]"#),
+        ("domus.toml", ""),
         ("modules/toolchains/module.toml", aur),
         ("modules/docker/module.toml", aur),
-        ("modules/off/module.toml", aur),
+        ("modules/off/module.toml", off),
         (
             "modules/plain/module.toml",
             "description = \"x\"\n[packages]\npacman = [\"q\"]\n",
@@ -229,11 +226,11 @@ fn aur_packages_need_aur_helper() {
 
 #[test]
 fn aur_helper_unset_without_aur_packages_is_fine() {
-    let aur = "description = \"x\"\n[packages]\naur = [\"p\"]\n";
+    let off = "description = \"x\"\ndisabled = true\n[packages]\naur = [\"p\"]\n";
     let tmp = tree(&[
         // The only module listing AUR packages is disabled.
-        ("domus.toml", r#"disabled = ["off"]"#),
-        ("modules/off/module.toml", aur),
+        ("domus.toml", ""),
+        ("modules/off/module.toml", off),
         (
             "modules/plain/module.toml",
             "description = \"x\"\n[packages]\npacman = [\"q\"]\n",
@@ -249,7 +246,7 @@ fn profile_requires_was_removed() {
         ("domus.toml", r#"requires = ["a"]"#),
         ("modules/a/module.toml", r#"description = "x""#),
     ]);
-    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `requires` was removed from domus.toml: every module under modules/ is enabled; list exceptions in `disabled`");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `requires` was removed from domus.toml: every module under modules/ is enabled; put `disabled = true` in a module's module.toml to turn it off");
 }
 
 #[test]
@@ -260,25 +257,77 @@ fn profile_requires_was_removed_even_next_to_disabled() {
 }
 
 #[test]
-fn profile_disabled_unknown_module() {
+fn profile_disabled_moved_to_the_modules() {
     let tmp = tree(&[
-        ("domus.toml", r#"disabled = ["a", "nirri"]"#),
-        ("modules/a/module.toml", r#"description = "x""#),
+        (
+            "domus.toml",
+            "disabled = [\"niri\", \"alacritty\"]\naur_helper = \"paru\"\n",
+        ),
         ("modules/niri/module.toml", r#"description = "y""#),
     ]);
-    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled[1]`: unknown module `nirri`");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/domus.toml: `disabled` moved to the modules: put `disabled = true` in each module's module.toml (it listed `niri`, `alacritty`)");
+
+    // Not a list of names: no names to show.
+    for text in ["disabled = []", "disabled = 3", "disabled = [1]"] {
+        let tmp = tree(&[("domus.toml", text)]);
+        assert_eq!(
+            load_err(&tmp),
+            "[CONFIG]/domus.toml: `disabled` moved to the modules: put `disabled = true` in \
+             each module's module.toml",
+            "{text}"
+        );
+    }
 }
 
 #[test]
-fn profile_disabled_excludes_module() {
+fn module_disabled_flag() {
     let tmp = tree(&[
-        ("domus.toml", r#"disabled = ["niri"]"#),
+        ("domus.toml", ""),
         ("modules/a/module.toml", r#"description = "x""#),
-        ("modules/wm/niri/module.toml", r#"description = "y""#),
+        (
+            "modules/wm/niri/module.toml",
+            "description = \"y\"\ndisabled = true\n",
+        ),
+        (
+            "modules/kitty/module.toml",
+            "description = \"z\"\ndisabled = false\n",
+        ),
     ]);
     let config = load(tmp.path()).unwrap();
+    assert!(config.modules[&ModuleName("niri".into())].disabled);
+    assert!(!config.modules[&ModuleName("kitty".into())].disabled);
+    assert!(!config.modules[&ModuleName("a".into())].disabled);
     let order = crate::graph::resolve(&config).unwrap();
-    assert_eq!(order, [ModuleName("a".into())]);
+    assert_eq!(order, [ModuleName("a".into()), ModuleName("kitty".into())]);
+}
+
+#[test]
+fn module_disabled_must_be_a_bool() {
+    let tmp = single("description = \"x\"\ndisabled = \"yes\"\n");
+    let err = load_err(&tmp);
+    assert!(
+        err.starts_with("invalid [CONFIG]/modules/m/module.toml")
+            && err.contains("expected a boolean"),
+        "{err}"
+    );
+}
+
+#[test]
+fn requires_a_disabled_module() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/desktop/hyprland/module.toml",
+            "description = \"x\"\nrequires = [\"kitty\"]\n",
+        ),
+        (
+            "modules/apps/kitty/module.toml",
+            "description = \"y\"\ndisabled = true\n",
+        ),
+    ]);
+    let config = load(tmp.path()).unwrap();
+    let err = crate::graph::resolve(&config).unwrap_err();
+    insta::assert_snapshot!(err, @"module `hyprland` requires `kitty`, which is disabled (modules/apps/kitty/module.toml)");
 }
 
 #[test]
@@ -687,12 +736,15 @@ fn after_unknown_module_is_an_error() {
 #[test]
 fn after_existing_but_disabled_module_is_fine() {
     let tmp = tree(&[
-        ("domus.toml", r#"disabled = ["sddm"]"#),
+        ("domus.toml", ""),
         (
             "modules/a/module.toml",
             "description = \"x\"\nafter = [\"sddm\"]",
         ),
-        ("modules/sddm/module.toml", r#"description = "y""#),
+        (
+            "modules/sddm/module.toml",
+            "description = \"y\"\ndisabled = true\n",
+        ),
     ]);
     let config = load(tmp.path()).unwrap();
     let order = crate::graph::resolve(&config).unwrap();
@@ -852,7 +904,11 @@ fn two_modules_tracking_the_same_path() {
     insta::assert_snapshot!(load_err(&tmp), @"module `a` tracks ~/.config/x (files.track) and module `b` tracks ~/.config/x/y (files.track): a file can belong to one module only");
 
     // Disabling one of them is enough.
-    fs::write(tmp.path().join("domus.toml"), "disabled = [\"a\"]").unwrap();
+    fs::write(
+        tmp.path().join("modules/a/module.toml"),
+        "description = \"x\"\ndisabled = true\n[files]\ntrack = [\"~/.config/x\"]\n",
+    )
+    .unwrap();
     load(tmp.path()).unwrap();
 }
 

@@ -1,7 +1,9 @@
 //! Enabled module set and execution order. See DESIGN.md, "Resolution".
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
+use crate::config::MODULE_FILE;
 use crate::model::{Config, ModuleName};
 
 /// Why the enabled set or its order could not be computed.
@@ -13,11 +15,16 @@ pub enum GraphError {
         name: ModuleName,
         required_by: ModuleName,
     },
-    /// An enabled module requires a module that `domus.toml` disables.
-    #[error("module `{module}` requires `{required}`, which is disabled in domus.toml")]
+    /// An enabled module requires a module that has `disabled = true`.
+    #[error(
+        "module `{module}` requires `{required}`, which is disabled ({})",
+        file.display()
+    )]
     RequiresDisabled {
         module: ModuleName,
         required: ModuleName,
+        /// The required module's `module.toml`, relative to the config directory.
+        file: PathBuf,
     },
     /// `requires`/`after` edges form a cycle. `path` starts and ends with the same module;
     /// each module depends on the next one.
@@ -34,7 +41,7 @@ fn fmt_path(path: &[ModuleName]) -> String {
 
 /// Compute the enabled modules in execution order.
 ///
-/// Every module is enabled except those the profile lists in `disabled`. A module's
+/// Every module is enabled except those with `disabled = true`. A module's
 /// `requires` enables nothing: each entry must exist (checked for every module) and be
 /// enabled (checked for enabled modules). The order is a topological sort where each module comes after everything it
 /// `requires` and every *enabled* module it lists in `after`; ties are broken by name.
@@ -92,7 +99,7 @@ pub fn resolve(config: &Config) -> Result<Vec<ModuleName>, GraphError> {
     }
 }
 
-/// Every module not disabled by the profile, after checking that their `requires` hold.
+/// Every module without `disabled = true`, after checking that their `requires` hold.
 fn enabled_set(config: &Config) -> Result<BTreeSet<&ModuleName>, GraphError> {
     for module in config.modules.values() {
         for dep in &module.requires {
@@ -103,9 +110,14 @@ fn enabled_set(config: &Config) -> Result<BTreeSet<&ModuleName>, GraphError> {
                 });
             }
             if !config.is_disabled(&module.name) && config.is_disabled(dep) {
+                let dir = &config.modules[dep].dir;
                 return Err(GraphError::RequiresDisabled {
                     module: module.name.clone(),
                     required: dep.clone(),
+                    file: dir
+                        .strip_prefix(&config.dir)
+                        .unwrap_or(dir)
+                        .join(MODULE_FILE),
                 });
             }
         }
@@ -154,8 +166,6 @@ fn find_cycle(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::model::{Module, Profile};
 
@@ -167,14 +177,12 @@ mod tests {
         list.iter().copied().map(name).collect()
     }
 
-    /// `modules`: `(name, requires, after)`; `disabled` goes into the profile.
+    /// `modules`: `(name, requires, after)`; the modules named in `disabled` get
+    /// `disabled = true`.
     fn config(disabled: &[&str], modules: &[(&str, &[&str], &[&str])]) -> Config {
         Config {
             dir: PathBuf::from("/config"),
-            profile: Profile {
-                disabled: names(disabled),
-                aur_helper: None,
-            },
+            profile: Profile::default(),
             modules: modules
                 .iter()
                 .map(|(n, requires, after)| {
@@ -189,6 +197,7 @@ mod tests {
                         generated: Vec::new(),
                         units: Vec::new(),
                         unit_files: Vec::new(),
+                        disabled: disabled.contains(n),
                         steps: BTreeMap::new(),
                     };
                     (name(n), module)
@@ -295,7 +304,7 @@ mod tests {
             &["kitty"],
             &[("hyprland", &["kitty"], &[]), ("kitty", &[], &[])],
         );
-        insta::assert_snapshot!(error(&c), @"module `hyprland` requires `kitty`, which is disabled in domus.toml");
+        insta::assert_snapshot!(error(&c), @"module `hyprland` requires `kitty`, which is disabled (modules/kitty/module.toml)");
     }
 
     #[test]

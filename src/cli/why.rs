@@ -111,7 +111,7 @@ fn module_section(o: &mut Out, config: &Config, module: &Module) {
     let folder = module.dir.strip_prefix(&config.dir).unwrap_or(&module.dir);
     field(o, "folder", &folder.display().to_string());
     let status = if config.is_disabled(&module.name) {
-        o.paint(Paint::Yellow, "disabled (domus.toml)")
+        o.paint(Paint::Yellow, "disabled")
     } else {
         "enabled".to_owned()
     };

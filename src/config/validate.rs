@@ -148,10 +148,7 @@ pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigErr
             }
         })
         .transpose()?;
-    Ok(Profile {
-        disabled: ctx.module_names("disabled", raw.disabled)?,
-        aur_helper,
-    })
+    Ok(Profile { aur_helper })
 }
 
 /// A command name looked up in `PATH`: non-empty, no whitespace, no `/`, not an option.
@@ -197,6 +194,7 @@ pub(super) fn module(
     }
 
     Ok(Module {
+        disabled: raw.disabled,
         requires: ctx.module_names("requires", raw.requires)?,
         after: ctx.module_names("after", raw.after)?,
         packages,

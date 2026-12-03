@@ -1,0 +1,7 @@
+# `plan` lists the disabled modules in one line; they are not planned (and alacritty may
+# claim kitty's files while disabled).
+args = "--root root plan"
+status.code = 2
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

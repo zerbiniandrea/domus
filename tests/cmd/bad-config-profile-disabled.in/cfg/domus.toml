@@ -1,0 +1,2 @@
+disabled = ["niri", "nirri"]
+aur_helper = "paru"

@@ -11,8 +11,6 @@ use serde::de::{self, Deserializer, MapAccess, Visitor};
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawProfile {
-    #[serde(default)]
-    pub(super) disabled: Vec<String>,
     pub(super) aur_helper: Option<String>,
 }
 
@@ -21,6 +19,8 @@ pub(super) struct RawProfile {
 #[serde(deny_unknown_fields)]
 pub(super) struct RawModule {
     pub(super) description: String,
+    #[serde(default)]
+    pub(super) disabled: bool,
     #[serde(default)]
     pub(super) requires: Vec<String>,
     #[serde(default)]

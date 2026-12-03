@@ -247,6 +247,8 @@ pub struct Module {
     pub dir: PathBuf,
     /// Why the module exists (`description` in module.toml).
     pub description: String,
+    /// `disabled = true` in module.toml: the module is not applied.
+    pub disabled: bool,
     pub requires: Vec<ModuleName>,
     pub after: Vec<ModuleName>,
     pub packages: Vec<PackageSpec>,
@@ -259,11 +261,9 @@ pub struct Module {
     pub steps: BTreeMap<Phase, Step>,
 }
 
-/// The machine profile (`domus.toml`). Every module is enabled except those listed here.
+/// The machine profile (`domus.toml`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
-    /// Modules turned off on this machine; each names an existing module.
-    pub disabled: Vec<ModuleName>,
     /// The AUR helper command (`paru`, `yay`, …); required when an enabled module lists
     /// AUR packages.
     pub aur_helper: Option<String>,
@@ -286,9 +286,17 @@ impl Module {
 }
 
 impl Config {
-    /// Whether `name` is listed in the profile's `disabled`.
+    /// Whether module `name` exists and has `disabled = true`.
     pub fn is_disabled(&self, name: &ModuleName) -> bool {
-        self.profile.disabled.contains(name)
+        self.modules.get(name).is_some_and(|m| m.disabled)
+    }
+
+    /// The disabled modules, by name.
+    pub fn disabled(&self) -> impl Iterator<Item = &ModuleName> {
+        self.modules
+            .values()
+            .filter(|m| m.disabled)
+            .map(|m| &m.name)
     }
 }
 

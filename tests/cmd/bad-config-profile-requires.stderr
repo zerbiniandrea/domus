@@ -1,1 +1,1 @@
-error: [CWD]/cfg/domus.toml: `requires` was removed from domus.toml: every module under modules/ is enabled; list exceptions in `disabled`
+error: [CWD]/cfg/domus.toml: `requires` was removed from domus.toml: every module under modules/ is enabled; put `disabled = true` in a module's module.toml to turn it off

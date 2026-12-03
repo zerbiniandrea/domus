@@ -1,6 +1,6 @@
 module alacritty: Previous terminal, kept for reference
   folder       modules/alacritty
-  status       disabled (domus.toml)
+  status       disabled
   packages     alacritty, git
 
 package alacritty (pacman)

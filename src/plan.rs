@@ -70,6 +70,9 @@ pub struct Plan {
     pub units: Vec<UnitPlan>,
     /// Session phase steps, module order.
     pub session: Vec<StepPlan>,
+    /// Modules with `disabled = true`, by name: not applied, listed so they are not
+    /// forgotten.
+    pub disabled: Vec<ModuleName>,
 }
 
 /// Missing packages from one source.
@@ -330,6 +333,7 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         reloads,
         units: plan_units(&modules, input)?,
         session: plan_steps(&modules, Phase::Session, input.target, &step_ctx),
+        disabled: input.config.disabled().cloned().collect(),
     })
 }
 
@@ -658,6 +662,7 @@ pub(crate) mod testutil {
                 generated: Vec::new(),
                 units: Vec::new(),
                 unit_files: Vec::new(),
+                disabled: false,
                 steps: BTreeMap::new(),
             })
         }
@@ -756,6 +761,24 @@ mod tests {
         let w = World::new();
         let p = plan(&w);
         assert_eq!(p.summary(), Summary::default());
+        assert!(!p.summary().has_changes());
+    }
+
+    #[test]
+    fn disabled_modules_are_listed_not_planned() {
+        let mut w = World::new();
+        for name in ["niri", "alacritty"] {
+            let m = w.module(name);
+            m.disabled = true;
+            step(m, Phase::System, "true");
+        }
+        step(w.module("kitty"), Phase::System, "true");
+        let p = plan(&w);
+        let names: Vec<&str> = p.disabled.iter().map(|n| n.0.as_str()).collect();
+        assert_eq!(names, ["alacritty", "niri"]);
+        let planned: Vec<&str> = p.system.iter().map(|s| s.module.0.as_str()).collect();
+        assert_eq!(planned, ["kitty"]);
+        // Listing them is not a change.
         assert!(!p.summary().has_changes());
     }
 

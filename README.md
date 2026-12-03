@@ -39,11 +39,11 @@ cargo install --path .
             └── backup@.timer
 ```
 
-Every module under `modules/` is enabled. `domus.toml` (the machine profile) only lists
-the exceptions, and may be empty:
+Every module under `modules/` is enabled, unless its `module.toml` says
+`disabled = true` (see below). `domus.toml` (the machine profile) holds machine settings,
+and may be empty:
 
 ```toml
-disabled = ["niri"]   # optional
 aur_helper = "paru"   # required once an enabled module lists AUR packages
 ```
 
@@ -63,6 +63,12 @@ pacman = ["kitty"]
 [files]
 track = ["~/.config/kitty"]
 ```
+
+To turn a module off without deleting it, add `disabled = true` to its `module.toml`
+(after `description`, `requires` and `after`). It is then not applied at all; `plan` and
+`apply` print a `disabled: niri, alacritty` line so it is not forgotten, and an enabled
+module that `requires` it is an error. (A per-machine override list may come back if a
+second machine appears.)
 
 `modules/earlyoom/module.toml`:
 

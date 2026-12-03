@@ -82,10 +82,22 @@ pub enum ConfigError {
     /// `domus.toml` still has the `requires` key of the old enable model.
     #[error(
         "{}: `requires` was removed from domus.toml: every module under {MODULES_DIR}/ is \
-         enabled; list exceptions in `disabled`",
+         enabled; put `disabled = true` in a module's {MODULE_FILE} to turn it off",
         path.display()
     )]
     ProfileRequires { path: PathBuf },
+    /// `domus.toml` still has the `disabled` list: disabling is now per module.
+    #[error(
+        "{}: `disabled` moved to the modules: put `disabled = true` in each module's \
+         {MODULE_FILE}{}",
+        path.display(),
+        fmt_listed(names)
+    )]
+    ProfileDisabled {
+        path: PathBuf,
+        /// The names the old list contained, when it was a list of strings.
+        names: Vec<String>,
+    },
     /// A `module.toml` still has the old `why` key.
     #[error("{}: `why` was renamed to `description`", path.display())]
     ModuleWhy { path: PathBuf },
@@ -143,6 +155,20 @@ pub struct Claim {
     pub via: String,
 }
 
+/// ` (it listed `a`, `b`)`, or nothing when no names are known.
+fn fmt_listed(names: &[String]) -> String {
+    if names.is_empty() {
+        String::new()
+    } else {
+        let names = names
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(" (it listed {names})")
+    }
+}
+
 /// "module `a` lists" / "modules `a`, `b` list".
 fn fmt_aur_modules(modules: &[ModuleName]) -> String {
     let names = modules
@@ -181,9 +207,8 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
         modules.insert(name, module);
     }
     check_after_targets(&modules)?;
-    check_disabled(&profile_path, &profile.disabled, &modules)?;
     check_aur_helper(&profile_path, &profile, &modules)?;
-    check_overlaps(&profile, &modules)?;
+    check_overlaps(&modules)?;
 
     Ok(Config {
         dir,
@@ -212,17 +237,30 @@ fn parse_str<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T, ConfigEr
     })
 }
 
-/// Read `domus.toml`. A leftover `requires` key gets a dedicated error explaining the
-/// enable model instead of serde's generic "unknown field".
+/// Read `domus.toml`. Leftover keys of older formats (`requires`, `disabled`) get dedicated
+/// errors explaining the current model instead of serde's generic "unknown field".
 fn parse_profile(path: &Path) -> Result<raw::RawProfile, ConfigError> {
     parse_file(path).map_err(|err| {
-        let has_requires = fs::read_to_string(path)
+        let Some(table) = fs::read_to_string(path)
             .ok()
             .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
-            .is_some_and(|table| table.contains_key("requires"));
-        if has_requires {
+        else {
+            return err;
+        };
+        if table.contains_key("requires") {
             ConfigError::ProfileRequires {
                 path: path.to_path_buf(),
+            }
+        } else if let Some(disabled) = table.get("disabled") {
+            let names = disabled
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            ConfigError::ProfileDisabled {
+                path: path.to_path_buf(),
+                names,
             }
         } else {
             err
@@ -283,24 +321,6 @@ fn check_after_targets(modules: &BTreeMap<ModuleName, Module>) -> Result<(), Con
     Ok(())
 }
 
-/// Every `disabled` entry must name an existing module, to catch typos.
-fn check_disabled(
-    file: &Path,
-    disabled: &[ModuleName],
-    modules: &BTreeMap<ModuleName, Module>,
-) -> Result<(), ConfigError> {
-    for (i, name) in disabled.iter().enumerate() {
-        if !modules.contains_key(name) {
-            return Err(ConfigError::Invalid {
-                path: file.to_path_buf(),
-                key: format!("disabled[{i}]"),
-                message: format!("unknown module `{name}`"),
-            });
-        }
-    }
-    Ok(())
-}
-
 /// Enabled modules listing AUR packages need `aur_helper`: there is no hidden default.
 fn check_aur_helper(
     file: &Path,
@@ -312,7 +332,7 @@ fn check_aur_helper(
     }
     let listing: Vec<ModuleName> = modules
         .values()
-        .filter(|m| !profile.disabled.contains(&m.name))
+        .filter(|m| !m.disabled)
         .filter(|m| m.packages.iter().any(|p| p.source == Source::Aur))
         .map(|m| m.name.clone())
         .collect();
@@ -330,14 +350,8 @@ fn check_aur_helper(
 /// or one inside the other (a tracked directory containing another module's file). A path
 /// inside one of the outer module's `generated` entries is not claimed by it, so it may
 /// belong to another module.
-fn check_overlaps(
-    profile: &Profile,
-    modules: &BTreeMap<ModuleName, Module>,
-) -> Result<(), ConfigError> {
-    let enabled: Vec<&Module> = modules
-        .values()
-        .filter(|m| !profile.disabled.contains(&m.name))
-        .collect();
+fn check_overlaps(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigError> {
+    let enabled: Vec<&Module> = modules.values().filter(|m| !m.disabled).collect();
     let claims: Vec<(&Module, Claim)> = enabled
         .iter()
         .flat_map(|m| {

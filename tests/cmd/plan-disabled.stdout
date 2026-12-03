@@ -1,0 +1,5 @@
+files
+  + ~/.config/kitty/kitty.conf (kitty): new, mode 644
+
+disabled: alacritty, niri
+Plan: write 1 file.

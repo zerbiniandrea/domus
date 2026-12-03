@@ -121,6 +121,7 @@ mod tests {
             generated: vec![],
             units: vec![],
             unit_files: vec![],
+            disabled: false,
             steps: BTreeMap::new(),
         }
     }
