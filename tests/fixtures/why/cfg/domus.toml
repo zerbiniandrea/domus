@@ -1,3 +1,2 @@
-# Every module under modules/ is enabled, except:
-disabled = ["alacritty"]
+# Every module under modules/ is enabled unless its module.toml says `disabled = true`.
 aur_helper = "paru"

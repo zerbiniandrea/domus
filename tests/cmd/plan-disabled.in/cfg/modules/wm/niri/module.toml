@@ -1,0 +1,5 @@
+description = "Scrolling compositor, trying hyprland instead"
+disabled = true
+
+[files]
+track = ["~/.config/niri"]

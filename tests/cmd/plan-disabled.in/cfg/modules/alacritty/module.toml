@@ -1,0 +1,5 @@
+description = "Previous terminal"
+disabled = true
+
+[files]
+track = ["~/.config/kitty"]

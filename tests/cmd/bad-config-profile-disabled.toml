@@ -1,4 +1,4 @@
-# `disabled` names a module that does not exist (typo protection).
+# The old profile key `disabled` points at the per-module flag and lists what it held.
 args = "--root root plan"
 status.code = 1
 env.inherit = false

@@ -1,4 +1,5 @@
 description = "Previous terminal, kept for reference"
+disabled = true
 
 [packages]
 pacman = ["alacritty", "git"]

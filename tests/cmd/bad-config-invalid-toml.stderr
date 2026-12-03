@@ -1,6 +1,6 @@
-error: invalid [CWD]/cfg/domus.toml: TOML parse error at line 1, column 12
+error: invalid [CWD]/cfg/domus.toml: TOML parse error at line 1, column 14
   |
-1 | disabled = 3
-  |            ^
-invalid type: integer `3`, expected a sequence
+1 | aur_helper = 3
+  |              ^
+invalid type: integer `3`, expected a string
 

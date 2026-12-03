@@ -1,1 +1,1 @@
-error: module `hyprland` requires `kitty`, which is disabled in domus.toml
+error: module `hyprland` requires `kitty`, which is disabled (modules/kitty/module.toml)

@@ -174,6 +174,11 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
     if !o.buf.is_empty() {
         o.line("");
     }
+    if !plan.disabled.is_empty() {
+        let text = format!("disabled: {}", join_display(plan.disabled.iter()));
+        let text = o.paint(Paint::Dim, &text);
+        o.line(&text);
+    }
     let text = summary_line(&summary);
     o.line(&text);
     o.buf
@@ -508,6 +513,30 @@ mod tests {
 
         Nothing to do; 3 skipped.
         ");
+    }
+
+    #[test]
+    fn disabled_modules_line() {
+        let mut p = Plan::default();
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @"Nothing to do.");
+
+        p.disabled = vec![
+            crate::model::ModuleName("alacritty".into()),
+            crate::model::ModuleName("niri".into()),
+        ];
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        disabled: alacritty, niri
+        Nothing to do.
+        ");
+        let colored = RenderOptions {
+            color: true,
+            diff: false,
+        };
+        assert!(
+            plan(&p, colored).starts_with("\x1b[2mdisabled: alacritty, niri\x1b[0m\n"),
+            "{:?}",
+            plan(&p, colored)
+        );
     }
 
     #[test]

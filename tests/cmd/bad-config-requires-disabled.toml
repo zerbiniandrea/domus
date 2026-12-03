@@ -1,4 +1,4 @@
-# An enabled module requires a module that domus.toml disables.
+# An enabled module requires a module with `disabled = true`.
 args = "--root root plan"
 status.code = 1
 env.inherit = false

@@ -645,6 +645,7 @@ mod tests {
             generated: generated.iter().map(parse).collect(),
             units: Vec::new(),
             unit_files: Vec::new(),
+            disabled: false,
             steps: BTreeMap::new(),
         }
     }

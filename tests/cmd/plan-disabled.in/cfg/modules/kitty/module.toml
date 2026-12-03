@@ -1,0 +1,4 @@
+description = "Terminal"
+
+[files]
+track = ["~/.config/kitty"]
