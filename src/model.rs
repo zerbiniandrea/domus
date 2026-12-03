@@ -66,6 +66,8 @@ impl fmt::Display for TrackedPath {
 /// Execution phases, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Phase {
+    /// Steps that must run before package installs (repos, AUR helper).
+    Prepare,
     Packages,
     Files,
     System,
@@ -74,7 +76,8 @@ pub enum Phase {
 }
 
 impl Phase {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Prepare,
         Self::Packages,
         Self::Files,
         Self::System,
@@ -86,6 +89,7 @@ impl Phase {
 impl fmt::Display for Phase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Prepare => "prepare",
             Self::Packages => "packages",
             Self::Files => "files",
             Self::System => "system",
@@ -131,7 +135,7 @@ pub struct Module {
     pub track: Vec<TrackedPath>,
     pub generated: Vec<TrackedPath>,
     pub units: Vec<UnitSpec>,
-    /// Only `System` and `Session` are valid keys in milestone 1.
+    /// Only `Prepare`, `System` and `Session` are valid keys.
     pub steps: BTreeMap<Phase, Step>,
 }
 

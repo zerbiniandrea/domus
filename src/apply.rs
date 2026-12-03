@@ -104,6 +104,7 @@ impl Run<'_, '_> {
                 self.dirty = true;
             }
         }
+        self.steps(&plan.prepare)?;
         self.packages(plan)?;
         self.files(plan)?;
         self.steps(&plan.system)?;
@@ -519,6 +520,7 @@ mod tests {
         step(a, Phase::System, "echo a-sys");
         let b = w.module("b");
         step(b, Phase::System, "echo b-sys");
+        step(b, Phase::Prepare, "echo b-prep");
         b.units.push(UnitSpec {
             name: "b.service".into(),
             scope: UnitScope::System,
@@ -543,7 +545,7 @@ mod tests {
                 packages: 1,
                 files: 1,
                 units: 2,
-                steps: 2
+                steps: 3
             }
         );
         let interactive: Vec<String> = runner
@@ -555,6 +557,7 @@ mod tests {
         assert_eq!(
             interactive,
             [
+                "bash -euo pipefail -c 'echo b-prep'".to_owned(),
                 format!("pacman --root {root} -S --needed pa"),
                 "bash -euo pipefail -c 'echo a-sys'".to_owned(),
                 "bash -euo pipefail -c 'echo b-sys'".to_owned(),
@@ -563,8 +566,8 @@ mod tests {
             ]
         );
         let phases: Vec<&str> = o.out.lines().collect();
-        assert_eq!(phases.len(), 6, "{}", o.out);
-        assert!(phases[1].contains("writing ~/.config/b"));
+        assert_eq!(phases.len(), 7, "{}", o.out);
+        assert!(phases[2].contains("writing ~/.config/b"));
     }
 
     #[test]

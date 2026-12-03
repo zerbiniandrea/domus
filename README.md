@@ -102,4 +102,4 @@ until they are replaced:
 A symlinked directory *above* a tracked path (say `~/.config` itself) is reported and
 left alone; replace it by hand.
 
-Phases run in order: packages → files → system steps → units → session steps.
+Phases run in order: prepare steps → packages → files → system steps → units → session steps.

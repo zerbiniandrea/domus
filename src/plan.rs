@@ -43,6 +43,8 @@ pub struct PlanInput<'a> {
 /// What `apply` would do. Built by [`build`], executed by [`crate::apply::execute`].
 #[derive(Debug, Clone, Default)]
 pub struct Plan {
+    /// Prepare phase steps (before package installs), module order.
+    pub prepare: Vec<StepPlan>,
     /// Packages phase: one entry per source with missing (or skipped) packages.
     pub packages: Vec<PackagePlan>,
     /// Files phase: every tracked file, module order then path order.
@@ -204,7 +206,7 @@ impl Plan {
                 FileAction::Conflict { .. } => s.conflicts += 1,
             }
         }
-        for step in self.system.iter().chain(&self.session) {
+        for step in self.prepare.iter().chain(&self.system).chain(&self.session) {
             if step.skip.is_some() {
                 s.skipped += 1;
             } else {
@@ -268,6 +270,7 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         wayland_display: input.wayland_display.clone(),
     };
     Ok(Plan {
+        prepare: plan_steps(&modules, Phase::Prepare, input.target, &step_ctx),
         packages: plan_packages(&modules, input)?,
         files,
         file_warnings,

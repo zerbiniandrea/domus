@@ -69,6 +69,7 @@ pub(super) struct RawUnits {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawSteps {
+    pub(super) prepare: Option<StringOr<RawScript>>,
     pub(super) system: Option<StringOr<RawScript>>,
     pub(super) session: Option<StringOr<RawScript>>,
 }

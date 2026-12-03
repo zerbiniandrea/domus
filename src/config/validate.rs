@@ -133,6 +133,9 @@ pub(super) fn module(
     units.extend(ctx.units("units.user", raw.units.user, UnitScope::User)?);
 
     let mut steps = BTreeMap::new();
+    if let Some(step) = raw.steps.prepare {
+        steps.insert(Phase::Prepare, ctx.step("steps.prepare", &dir, step)?);
+    }
     if let Some(step) = raw.steps.system {
         steps.insert(Phase::System, ctx.step("steps.system", &dir, step)?);
     }

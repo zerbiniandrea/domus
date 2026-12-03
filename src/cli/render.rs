@@ -102,6 +102,8 @@ impl Out {
 pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
     let mut o = Out::new(opts);
 
+    steps(&mut o, "prepare", &plan.prepare);
+
     if !plan.packages.is_empty() {
         o.header("packages");
         for p in &plan.packages {

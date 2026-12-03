@@ -14,7 +14,9 @@ ways. Every module says **why** it exists.
 | Step     | Shell hook run at a phase, for what resources can't express. |
 | State    | domus's memory: per-file hash at the last sync. |
 
-Phases, in order: `packages → files → system → units → session`.
+Phases, in order: `prepare → packages → files → system → units → session`. `prepare`
+holds steps that packages depend on (enable a repo, bootstrap the AUR helper, add a
+flatpak remote).
 
 ## Config layout
 
@@ -64,6 +66,7 @@ system = ["earlyoom.service"]
 user = ["syncthing.service"]
 
 [steps]
+prepare = "sudo sed -i …"           # before package installs
 system = "sysctl --system"          # inline command…
 session = { script = "session.sh" } # …or a script relative to the module dir
 ```
