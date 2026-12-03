@@ -43,7 +43,7 @@ impl Env {
         ] {
             env.write(
                 &format!("cfg/modules/{m}/module.toml"),
-                &format!("why = \"{m}\"\n[files]\ntrack = [\"{track}\"]\n"),
+                &format!("description = \"{m}\"\n[files]\ntrack = [\"{track}\"]\n"),
             );
         }
         env.write(
@@ -294,7 +294,7 @@ fn symlinked_parent_of_a_tracked_path_is_reported() {
     env.write("cfg/domus.toml", "");
     env.write(
         "cfg/modules/app/module.toml",
-        "why = \"app\"\n[files]\ntrack = [\"~/.config/app\"]\n",
+        "description = \"app\"\n[files]\ntrack = [\"~/.config/app\"]\n",
     );
     env.write("root/home/me/stow/app/conf", "x\n");
     env.link("stow", "root/home/me/.config");

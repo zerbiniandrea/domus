@@ -256,7 +256,7 @@ fn session_steps_never_run_under_root() {
     // Would fail loudly if it ran.
     env.write(
         "cfg/modules/ui/module.toml",
-        "why = \"UI\"\n[steps]\nsession = \"exit 7\"\n",
+        "description = \"UI\"\n[steps]\nsession = \"exit 7\"\n",
     );
     let out = env
         .domus(&["apply", "--yes"])
@@ -290,7 +290,7 @@ fn expansion_warnings_are_shown_once() {
     put("cfg/domus.toml", "");
     put(
         "cfg/modules/kitty/module.toml",
-        "why = \"Terminal\"\n[files]\ntrack = [\"~/.config/kitty\"]\n",
+        "description = \"Terminal\"\n[files]\ntrack = [\"~/.config/kitty\"]\n",
     );
     put(
         "cfg/modules/kitty/files/home/.config/kitty/theme.conf",

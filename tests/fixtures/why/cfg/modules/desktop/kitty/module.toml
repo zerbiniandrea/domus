@@ -1,6 +1,8 @@
-why = "Terminal emulator"
+description = "Terminal emulator"
 requires = ["base"]
-packages = ["kitty", "git"]
+
+[packages]
+pacman = ["kitty", "git"]
 
 [files]
 track = ["~/.config/kitty"]

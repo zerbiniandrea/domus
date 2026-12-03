@@ -128,7 +128,8 @@ pub struct Module {
     pub name: ModuleName,
     /// Absolute path of the module directory.
     pub dir: PathBuf,
-    pub why: String,
+    /// Why the module exists (`description` in module.toml).
+    pub description: String,
     pub requires: Vec<ModuleName>,
     pub after: Vec<ModuleName>,
     pub packages: Vec<PackageSpec>,

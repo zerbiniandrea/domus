@@ -180,7 +180,7 @@ mod tests {
                     let module = Module {
                         name: name(n),
                         dir: PathBuf::from(format!("/config/modules/{n}")),
-                        why: "test".to_owned(),
+                        description: "test".to_owned(),
                         requires: names(requires),
                         after: names(after),
                         packages: Vec::new(),

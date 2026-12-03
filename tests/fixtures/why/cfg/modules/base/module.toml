@@ -1,5 +1,7 @@
-why = "Base system"
-packages = ["git", "base-devel"]
+description = "Base system"
+
+[packages]
+pacman = ["git", "base-devel"]
 
 [files]
 track = ["/etc/hostname"]

@@ -528,7 +528,7 @@ pub(crate) mod testutil {
             self.config.modules.entry(name.clone()).or_insert(Module {
                 name,
                 dir,
-                why: "test".into(),
+                description: "test".into(),
                 requires: Vec::new(),
                 after: Vec::new(),
                 packages: Vec::new(),

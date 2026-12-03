@@ -1,0 +1,2 @@
+description = "Terminal"
+packages = ["kitty", { name = "kitty-git", from = "aur" }]

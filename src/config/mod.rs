@@ -84,6 +84,15 @@ pub enum ConfigError {
         path.display()
     )]
     ProfileRequires { path: PathBuf },
+    /// A `module.toml` still has the old `why` key.
+    #[error("{}: `why` was renamed to `description`", path.display())]
+    ModuleWhy { path: PathBuf },
+    /// A `module.toml` still has `packages` as an array.
+    #[error(
+        "{}: `packages` is now a table: [packages] pacman = [...], aur = [...], flatpak = [...]",
+        path.display()
+    )]
+    ModulePackagesArray { path: PathBuf },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -115,7 +124,7 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
     let mut modules = BTreeMap::new();
     for (name, module_dir) in discover(&dir.join(MODULES_DIR))? {
         let file = module_dir.join(MODULE_FILE);
-        let raw = parse_file(&file)?;
+        let raw = parse_module(&file)?;
         let module = validate::module(name.clone(), module_dir, &file, raw)?;
         modules.insert(name, module);
     }
@@ -131,11 +140,19 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
 
 /// Read and deserialize a TOML file.
 fn parse_file<T: DeserializeOwned>(path: &Path) -> Result<T, ConfigError> {
-    let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
+    parse_str(path, &read_file(path)?)
+}
+
+fn read_file(path: &Path) -> Result<String, ConfigError> {
+    fs::read_to_string(path).map_err(|source| ConfigError::Read {
         path: path.to_path_buf(),
         source,
-    })?;
-    toml::from_str(&text).map_err(|error| ConfigError::Parse {
+    })
+}
+
+/// Deserialize `text`, read from `path`.
+fn parse_str<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T, ConfigError> {
+    toml::from_str(text).map_err(|error| ConfigError::Parse {
         path: path.to_path_buf(),
         error: Box::new(error),
     })
@@ -157,6 +174,26 @@ fn parse_profile(path: &Path) -> Result<raw::RawProfile, ConfigError> {
             err
         }
     })
+}
+
+/// Read a `module.toml`. Keys from the old format (`why`, `packages` as an array) get
+/// dedicated errors explaining the new one. Checked before deserializing: serde would
+/// otherwise accept an array for the `[packages]` struct (as a tuple).
+fn parse_module(path: &Path) -> Result<raw::RawModule, ConfigError> {
+    let text = read_file(path)?;
+    if let Ok(table) = toml::from_str::<toml::Table>(&text) {
+        if table.contains_key("why") {
+            return Err(ConfigError::ModuleWhy {
+                path: path.to_path_buf(),
+            });
+        }
+        if table.get("packages").is_some_and(toml::Value::is_array) {
+            return Err(ConfigError::ModulePackagesArray {
+                path: path.to_path_buf(),
+            });
+        }
+    }
+    parse_str(path, &text)
 }
 
 /// Directories discovery never descends into: hidden ones (`.git`, …) and a module's

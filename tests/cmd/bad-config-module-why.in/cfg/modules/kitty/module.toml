@@ -1,0 +1,4 @@
+why = "Terminal"
+
+[packages]
+pacman = ["kitty"]

@@ -7,8 +7,6 @@ use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
-use crate::model::Source;
-
 /// `domus.toml`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,13 +19,13 @@ pub(super) struct RawProfile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawModule {
-    pub(super) why: String,
+    pub(super) description: String,
     #[serde(default)]
     pub(super) requires: Vec<String>,
     #[serde(default)]
     pub(super) after: Vec<String>,
     #[serde(default)]
-    pub(super) packages: Vec<StringOr<RawPackage>>,
+    pub(super) packages: RawPackages,
     #[serde(default)]
     pub(super) files: RawFiles,
     #[serde(default)]
@@ -36,13 +34,16 @@ pub(super) struct RawModule {
     pub(super) steps: RawSteps,
 }
 
-/// `packages = [{ name = "…", from = "aur" }]`.
-#[derive(Debug, Deserialize)]
+/// `[packages]`: one list per source.
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct RawPackage {
-    pub(super) name: String,
+pub(super) struct RawPackages {
     #[serde(default)]
-    pub(super) from: Source,
+    pub(super) pacman: Vec<String>,
+    #[serde(default)]
+    pub(super) aur: Vec<String>,
+    #[serde(default)]
+    pub(super) flatpak: Vec<String>,
 }
 
 /// `[files]`.
@@ -84,7 +85,7 @@ pub(super) struct RawScript {
 /// Either a bare string or a table deserialized as `T`.
 ///
 /// Hand-written instead of `#[serde(untagged)]` so that errors inside the table form
-/// (unknown keys, bad `from`) keep their precise message and span.
+/// (unknown keys) keep their precise message and span.
 #[derive(Debug)]
 pub(super) enum StringOr<T> {
     String(String),

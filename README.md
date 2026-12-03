@@ -2,11 +2,11 @@
 
 A declarative system and dotfiles manager for a single Arch Linux machine.
 
-The machine is described as **modules**, one folder per intent, each saying *why* it
-exists. A module can declare packages (pacman, AUR via paru, flatpak), tracked files,
-systemd units to enable, and shell steps. Tracked files are **copied, not symlinked**, and
-synced both ways with a 3-way comparison against the last sync, so edits on either side
-are detected and conflicts are never overwritten silently.
+The machine is described as **modules**, one folder per intent, each with a `description`
+of why it exists. A module can declare packages (pacman, AUR via paru, flatpak), tracked
+files, systemd units to enable, and shell steps. Tracked files are **copied, not
+symlinked**, and synced both ways with a 3-way comparison against the last sync, so edits
+on either side are detected and conflicts are never overwritten silently.
 
 See [DESIGN.md](DESIGN.md) for the full model.
 
@@ -43,8 +43,10 @@ disabled = ["niri"]   # optional
 `modules/kitty/module.toml`:
 
 ```toml
-why = "Terminal emulator"
-packages = ["kitty"]
+description = "Terminal emulator"
+
+[packages]
+pacman = ["kitty"]
 
 [files]
 track = ["~/.config/kitty"]
@@ -53,8 +55,10 @@ track = ["~/.config/kitty"]
 `modules/earlyoom/module.toml`:
 
 ```toml
-why = "Kill runaway processes before the system freezes"
-packages = ["earlyoom"]
+description = "Kill runaway processes before the system freezes"
+
+[packages]
+pacman = ["earlyoom"]
 
 [units]
 system = ["earlyoom.service"]

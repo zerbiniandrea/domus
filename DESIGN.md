@@ -2,7 +2,7 @@
 
 A system/dotfiles manager for a single Arch Linux machine. The system is described as
 **modules** (one folder per intent). Files are **copied, not symlinked**, and synced both
-ways. Every module says **why** it exists.
+ways. Every module has a `description` saying why it exists.
 
 ## Concepts
 
@@ -49,15 +49,14 @@ error). The old `requires` key is rejected with an explanation.
 ### module.toml
 
 ```toml
-why = "Shell: bar, notifications, launcher, theming"   # required, non-empty
+description = "Shell: bar, notifications, launcher, theming"   # required, non-empty
 requires = ["hyprland"]          # must exist and be enabled; runs before this module
 after = ["sddm"]                 # ordering only, if that module is enabled
 
-packages = [
-  "noctalia",                                   # from = "pacman" (default)
-  { name = "visual-studio-code-bin", from = "aur" },
-  { name = "app.zen_browser.zen", from = "flatpak" },
-]
+[packages]                       # one optional list per source
+pacman = ["noctalia"]
+aur = ["visual-studio-code-bin"]
+flatpak = ["app.zen_browser.zen"]
 
 [files]
 track = ["~/.config/noctalia", "/etc/sysctl.d/99-sysrq.conf"]   # files or directories
@@ -73,8 +72,13 @@ system = "sysctl --system"          # inline command…
 session = { script = "session.sh" } # …or a script relative to the module dir
 ```
 
-Unknown keys are errors (`deny_unknown_fields`). Paths in `track`/`generated` must start
-with `~/` or `/`.
+Unknown keys are errors (`deny_unknown_fields`); an unknown `[packages]` source names the
+valid ones (`pacman`, `aur`, `flatpak`). Package names must be non-empty without
+whitespace, and a module lists each package once (a repeat in one list, or the same name
+under two sources → error). Paths in `track`/`generated` must start with `~/` or `/`.
+
+Keys of the old format get dedicated errors: `why` (renamed to `description`) and
+`packages` as an array (now the `[packages]` table).
 
 ## Resolution
 
@@ -246,13 +250,13 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
 
 - `domus why <name>` — read-only, from the config alone (no system queries, no state).
   Prints every section `<name>` matches, separated by a blank line:
-  - a module: `module <name>: <why>`, then (empty lines omitted) `folder` (relative to the
+  - a module: `module <name>: <description>`, then (empty lines omitted) `folder` (relative to the
     config), `status` (enabled / disabled), `requires`, `after` (disabled targets
     marked), `required by` and `runs before` (enabled modules that `require` it or list
     it in `after`), `packages` (source shown unless pacman), `tracks`, `generated`,
     `units`, `steps` (first line of an inline command, or `script <path>`);
   - a package (per source): `package <name> (<source>)` and each module declaring it
-    with its `why`, disabled ones marked `(disabled)`;
+    with its `description`, disabled ones marked `(disabled)`;
   - when `<name>` looks like a path (starts with `~` or `.`, or contains `/`; resolved as
     for `fetch`): `path <path>` and each module with a `track` (or `generated`) entry
     equal to it, above it or below it.

@@ -113,7 +113,7 @@ mod tests {
         Module {
             name: ModuleName("noctalia".into()),
             dir: dir.to_path_buf(),
-            why: "test".into(),
+            description: "test".into(),
             requires: vec![],
             after: vec![],
             packages: vec![],

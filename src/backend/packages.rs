@@ -274,7 +274,7 @@ mod tests {
         Module {
             name: ModuleName(name.into()),
             dir: PathBuf::from(format!("/cfg/modules/{name}")),
-            why: "test".into(),
+            description: "test".into(),
             requires: vec![],
             after: vec![],
             packages: packages

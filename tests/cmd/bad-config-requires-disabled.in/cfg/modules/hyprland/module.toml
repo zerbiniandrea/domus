@@ -1,2 +1,2 @@
-why = "Compositor"
+description = "Compositor"
 requires = ["kitty"]
