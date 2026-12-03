@@ -176,9 +176,11 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   prompt when there is nothing to execute. Executes phases in order, module by module in
   resolved order within each phase, writing exactly the content shown in the plan. Right
   before writing a file it re-reads both sides and compares their hashes with the ones the
-  plan was built from; if either changed (e.g. edited while the prompt was open, or
-  created by a package installed in the packages phase) it stops with
-  `<path> changed since the plan was made (<side> side); run `domus apply` again`. Stops
+  plan was built from; if either changed (e.g. edited while the prompt was open) it stops
+  with `<path> changed since the plan was made (<side> side); run `domus apply` again`.
+  Exception: a live file that was missing at plan time ("new") and exists now is replaced
+  (info log `replacing <path> created during apply`), since it is most likely a default
+  installed by a package in the packages phase; the repo side is still checked. Stops
   on the first error; the state is saved anyway with every file written so far plus the
   bases of files found in sync.
 - `domus status [--diff]` — one line per tracked file that is not in sync

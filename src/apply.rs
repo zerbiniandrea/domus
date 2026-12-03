@@ -11,7 +11,7 @@ use anyhow::{Context as _, Result, bail};
 use crate::backend::{
     CommandRunner, StepContext, StepOutcome, Systemctl, UnitBackend, package_backend, run_step,
 };
-use crate::files::{Privileged, State, write_live};
+use crate::files::{Privileged, Side, State, write_live};
 use crate::model::{Config, Target, UnitScope};
 use crate::plan::{FileAction, Plan, StepPlan, UnitAction};
 
@@ -140,7 +140,11 @@ impl Run<'_, '_> {
                 .inspection
                 .changed_side(&f.entry, self.ctx.target, self.ctx.privileged)
                 .with_context(|| format!("cannot re-check {}", f.entry.tracked))?;
-            if let Some(side) = changed {
+            // A file missing at plan time ("new") that exists now was most likely
+            // installed as a default by a package from the packages phase: replace it.
+            if changed == Some(Side::Live) && f.inspection.live.is_none() {
+                tracing::info!("replacing {} created during apply", f.entry.tracked);
+            } else if let Some(side) = changed {
                 bail!(
                     "{} changed since the plan was made ({side} side); run `domus apply` again",
                     f.entry.tracked
@@ -407,7 +411,9 @@ mod tests {
     }
 
     #[test]
-    fn live_file_created_after_planning_is_not_overwritten() {
+    fn live_file_created_after_planning_is_replaced() {
+        // Missing at plan time ("new"), created before the write (e.g. a package
+        // default from the packages phase): the planned content replaces it.
         let mut w = World::new();
         track_home(w.module("m"), ".config/x");
         w.repo("m", ".config/x", "repo\n", 0o644);
@@ -415,12 +421,36 @@ mod tests {
         let mut state = State::default();
         let runner = FakeRunner::new();
         let plan = plan_only(&w, &runner, &state);
-        w.live(".config/x", "created meanwhile\n", 0o644);
+        w.live(".config/x", "package default\n", 0o644);
         let o = apply_plan(&w, &plan, &runner, &target, &mut state);
-        assert!(o.result.unwrap_err().to_string().contains("changed since"));
+        assert_eq!(o.result.unwrap().files, 1);
         assert_eq!(
             fs::read_to_string(w.live_path(".config/x")).unwrap(),
-            "created meanwhile\n"
+            "repo\n"
+        );
+        assert_eq!(
+            o.state.base(&home(".config/x")),
+            Some(&FileContent::new(b"repo\n".to_vec(), 0o644).hash())
+        );
+    }
+
+    #[test]
+    fn new_file_still_stops_when_the_repo_changed() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "repo\n", 0o644);
+        let target = w.target();
+        let mut state = State::default();
+        let runner = FakeRunner::new();
+        let plan = plan_only(&w, &runner, &state);
+        w.live(".config/x", "package default\n", 0o644);
+        w.repo("m", ".config/x", "later\n", 0o644);
+        let o = apply_plan(&w, &plan, &runner, &target, &mut state);
+        let err = o.result.unwrap_err().to_string();
+        assert!(err.contains("(repo side)"), "{err}");
+        assert_eq!(
+            fs::read_to_string(w.live_path(".config/x")).unwrap(),
+            "package default\n"
         );
     }
 
