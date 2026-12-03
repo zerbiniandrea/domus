@@ -1,0 +1,6 @@
+# The profile requires a module that does not exist.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

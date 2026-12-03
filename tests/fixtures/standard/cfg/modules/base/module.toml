@@ -1,0 +1,4 @@
+why = "Base system"
+
+[files]
+track = ["/etc/hostname"]

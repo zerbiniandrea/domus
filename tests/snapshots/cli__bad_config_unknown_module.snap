@@ -1,5 +1,0 @@
----
-source: tests/cli.rs
-expression: "env.filter(&String::from_utf8(out.stderr).unwrap())"
----
-error: unknown module `missing`, required by the profile (domus.toml)

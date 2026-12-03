@@ -1,5 +1,8 @@
 //! End-to-end tests of the `domus` binary against a temp `--root` and file-only configs
 //! (no packages, units or steps that would touch the real system).
+//!
+//! The shared starting config lives in `tests/fixtures/`; single-command, read-only cases
+//! live in `tests/cmd/` (trycmd, see `tests/cmd.rs`).
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -9,6 +12,7 @@ use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use predicates::prelude::*;
 use tempfile::TempDir;
+use walkdir::WalkDir;
 
 const HOME: &str = "/home/me";
 
@@ -25,22 +29,32 @@ impl Env {
         Self { tmp }
     }
 
-    /// A config with module `kitty` tracking `~/.config/kitty` and module `base` tracking
-    /// `/etc/hostname`, with repo copies of both.
+    /// A copy of `tests/fixtures/standard/`: module `kitty` tracking `~/.config/kitty` and
+    /// module `base` tracking `/etc/hostname`, with repo copies of both and an empty target.
     fn standard() -> Self {
         let env = Self::new();
-        env.write("cfg/domus.toml", r#"requires = ["kitty", "base"]"#);
-        env.write(
-            "cfg/modules/kitty/module.toml",
-            "why = \"Terminal\"\n[files]\ntrack = [\"~/.config/kitty\"]\n",
-        );
-        env.write(
-            "cfg/modules/base/module.toml",
-            "why = \"Base system\"\n[files]\ntrack = [\"/etc/hostname\"]\n",
-        );
-        env.write(KITTY_REPO, "font_size 12\n");
-        env.write("cfg/modules/base/files/root/etc/hostname", "box\n");
+        env.copy_fixture("standard");
         env
+    }
+
+    /// Copies `tests/fixtures/<name>/` over the temp dir, skipping `.keep` placeholders.
+    fn copy_fixture(&self, name: &str) {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        for entry in WalkDir::new(&src) {
+            let entry = entry.unwrap();
+            let rel = entry.path().strip_prefix(&src).unwrap();
+            let dest = self.tmp.path().join(rel);
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(&dest).unwrap();
+            } else if entry.file_name() != ".keep" {
+                self.write(
+                    rel.to_str().unwrap(),
+                    &fs::read_to_string(entry.path()).unwrap(),
+                );
+            }
+        }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -91,7 +105,6 @@ const STATE: &str = "root/home/me/.local/state/domus/state.json";
 #[test]
 fn plan_exit_codes_and_output() {
     let env = Env::standard();
-    insta::assert_snapshot!("plan_initial", env.stdout(&["plan"], 2));
     insta::assert_snapshot!("plan_initial_diff", env.stdout(&["plan", "--diff"], 2));
     env.domus(&["apply", "--yes"]).assert().success();
     insta::assert_snapshot!("plan_clean", env.stdout(&["plan"], 0));
@@ -234,35 +247,6 @@ fn conflict_refusal_and_force() {
     env.domus(&["apply", "--yes", "--force"]).assert().success();
     assert_eq!(env.read(KITTY_LIVE), "repo 2\n");
     env.domus(&["status"]).assert().code(0);
-}
-
-#[test]
-fn bad_config_error_message() {
-    let env = Env::new();
-    env.write("cfg/domus.toml", r#"requires = ["missing"]"#);
-    let out = env.domus(&["plan"]).assert().code(1).get_output().clone();
-    insta::assert_snapshot!(
-        "bad_config_unknown_module",
-        env.filter(&String::from_utf8(out.stderr).unwrap())
-    );
-
-    env.write("cfg/domus.toml", "requires = 3");
-    let out = env.domus(&["status"]).assert().code(1).get_output().clone();
-    let stderr = env.filter(&String::from_utf8(out.stderr).unwrap());
-    assert!(
-        stderr.starts_with("error: invalid [TMP]/cfg/domus.toml:"),
-        "{stderr}"
-    );
-
-    let missing = Env::new();
-    missing
-        .domus(&["--config", "/nonexistent/domus-config", "plan"])
-        .assert()
-        .code(1)
-        .stderr(
-            "error: cannot access config directory /nonexistent/domus-config: \
-             No such file or directory (os error 2)\n",
-        );
 }
 
 #[test]

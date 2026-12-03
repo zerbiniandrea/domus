@@ -1,0 +1,6 @@
+error: invalid [CWD]/cfg/domus.toml: TOML parse error at line 1, column 12
+  |
+1 | requires = 3
+  |            ^
+invalid type: integer `3`, expected a sequence
+
