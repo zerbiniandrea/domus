@@ -25,6 +25,7 @@ assert_cmd = "2.2.2"
 insta = { version = "1.49.0", features = ["filters"] }
 predicates = "3.1.4"
 tempfile = "3.27.0"
+trycmd = "1.2.1"
 
 [lints.rust]
 unsafe_code = "forbid"

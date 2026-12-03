@@ -1,0 +1,4 @@
+# --config pointing nowhere.
+args = "--config /nonexistent/domus-config --root /nonexistent/root plan"
+status.code = 1
+env.inherit = false

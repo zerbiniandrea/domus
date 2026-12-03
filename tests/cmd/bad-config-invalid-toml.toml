@@ -1,0 +1,6 @@
+# A type error in domus.toml; the error names the file by its absolute path.
+args = "--root root status"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true
