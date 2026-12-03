@@ -1,8 +1,11 @@
-# domus — design (milestone 1)
+# domus — design
 
 A system/dotfiles manager for a single Arch Linux machine. The system is described as
 **modules** (one folder per intent). Files are **copied, not symlinked**, and synced both
 ways. Every module has a `description` saying why it exists.
+
+This is the spec: what domus must do, down to error messages. The user guide is
+[docs/reference.md](docs/reference.md); how to work on the code is in [AGENTS.md](AGENTS.md).
 
 ## Concepts
 
@@ -145,7 +148,7 @@ appears; not now.
 ### Packages
 Desired set = union over enabled modules, per source; the same package listed by several
 modules with the same source is wanted once (the intended pattern, see the guideline
-above). Same name declared with different sources → error naming both modules. Milestone 1 **only installs** missing packages
+above). Same name declared with different sources → error naming both modules. domus **only installs** missing packages
 (no removal). Backends:
 
 | Source  | Installed list                           | Install |
@@ -190,7 +193,7 @@ as skipped, like the AUR packages.
   | L missing, R present | repo-changed if B absent or B == R; conflict if B ≠ R | write live | — |
   | R missing, L present | live-changed (new live file under a tracked dir) | — | copy to repo |
 
-  Deletions are never propagated automatically in milestone 1.
+  Deletions are never propagated automatically.
 - Writes: atomic (write temp file in the target dir, fsync, rename), create parent dirs,
   preserve mode from the source. For paths outside `~` when root is `/`, writes go through
   `sudo install -D -m <mode>`; reads of unreadable files through `sudo cat`. When root is
@@ -267,7 +270,7 @@ plan is built.
 
 Written atomically. A missing state file = empty state. Unknown `version` → error.
 
-## Commands (milestone 1)
+## Commands
 
 Global flags:
 
@@ -373,20 +376,6 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   A module and a package may share a name (`kitty`): both sections are shown. Nothing
   matched → error, exit 1; otherwise exit 0. Colors as for the other commands.
 
-## Out of scope for milestone 1
-Disable/undo, generated meta-packages, line edits, secrets, handlers,
-packaging/releases.
-
-## Code map
-
-| Path | Responsibility |
-|---|---|
-| `src/model.rs` | Shared types (the contract between modules). |
-| `src/config/` | Parse/validate `domus.toml` and `module.toml`, discover modules. |
-| `src/graph.rs` | Enabled set + order. |
-| `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification, file ops, symlink adoption (`adopt.rs`). |
-| `src/backend/` | Package backends, unit backend, step runner — real impls + fakes. |
-| `src/plan.rs` | Build the plan (pure data: `Plan`, per-phase items, `Summary`). |
-| `src/apply.rs` | Execute a plan, record and save the state. |
-| `src/cli/` | clap CLI, wiring, exit codes (`mod.rs`), rendering (`render.rs`), `fetch` (`fetch.rs`), `adopt` (`adopt.rs`), `why` (`why.rs`). |
-| `src/main.rs` | Entry point, calls `cli::main`. |
+## Not done yet
+Undoing a module (removing its packages, files or units when it is disabled or deleted),
+generated meta-packages, line edits, secrets, handlers, packaging/releases.
