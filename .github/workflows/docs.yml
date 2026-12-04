@@ -23,6 +23,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with: { path: docs/book }
 
+  # `domus guide` embeds docs/src (src/cli/init.rs): check it still builds and that
+  # GUIDE has every page of SUMMARY.md in order. ci.yml skips docs-only changes.
+  guide:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --lib cli::init::tests::guide_has_every_page_of_the_docs_site_in_order
+
   deploy:
     needs: build
     runs-on: ubuntu-latest

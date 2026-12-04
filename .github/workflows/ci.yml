@@ -1,11 +1,12 @@
 name: CI
-# Files nothing builds or tests. docs/** is not here: `domus guide` embeds docs/src.
+# Files nothing builds or tests. `domus guide` embeds docs/src, but a docs-only change
+# can only break the GUIDE build and its page-order test: docs.yml runs that one.
 on:
   push:
     branches: [main]
-    paths-ignore: [README.md, 'LICENSE-*', 'assets/**']
+    paths-ignore: [README.md, 'LICENSE-*', 'assets/**', 'docs/**']
   pull_request:
-    paths-ignore: [README.md, 'LICENSE-*', 'assets/**']
+    paths-ignore: [README.md, 'LICENSE-*', 'assets/**', 'docs/**']
 permissions: { contents: read }
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
