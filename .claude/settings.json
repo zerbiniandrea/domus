@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo fmt:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo nextest:*)",
+      "Bash(cargo deny check:*)",
+      "Bash(just check)",
+      "Bash(just fmt)",
+      "Bash(just clippy)",
+      "Bash(just test:*)",
+      "Bash(mdbook build docs)",
+      "Bash(git diff:*)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(git ls-files:*)"
+    ],
+    "ask": [
+      "Bash(git push:*)",
+      "Bash(cargo release:*)"
+    ],
+    "deny": [
+      "Bash(git -C:*)",
+      "Bash(git -c:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git branch -D:*)",
+      "Bash(git checkout .)",
+      "Bash(git checkout -- :*)",
+      "Bash(git restore:*)",
+      "Bash(git stash drop:*)",
+      "Bash(git stash clear)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git commit --amend:*)",
+      "Bash(*--no-verify*)"
+    ]
+  }
+}

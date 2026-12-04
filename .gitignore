@@ -8,3 +8,6 @@
 # Claude Code agent worktrees
 /.claude/worktrees/
 /docs/book/
+
+# Claude Code personal settings
+/.claude/settings.local.json

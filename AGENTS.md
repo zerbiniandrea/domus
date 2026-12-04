@@ -27,27 +27,25 @@ To add a page, add it to `docs/src/SUMMARY.md` and to `GUIDE` in `src/cli/init.r
 | `src/apply.rs` | Run a plan, then record and save the state. |
 | `src/cli/` | The clap CLI, config lookup and exit codes (`mod.rs`), rendering (`render.rs`), and the `fetch`, `adopt`, `why` and `init` commands. |
 
-Planning is pure. Everything that touches the system goes through `CommandRunner` (shell commands) or the privileged-file layer, so that tests can fake it.
+## Code
 
-## Rust conventions
+Before you write or change Rust code, read `CODING_STANDARDS.md`.
 
-The lints are in `Cargo.toml` under `[lints]`: clippy pedantic plus `unwrap_used`, `use_self`, `allow_attributes_without_reason` and others, and `unsafe_code` is forbidden. Fix the code to satisfy a lint. If an `#[allow]` or `#[expect]` is necessary, give it a `reason`.
+Ask the user before you add a dependency.
 
-- Use `anyhow::Result` at command boundaries, and `thiserror` enums inside modules when callers match on them.
-- Use no `unwrap()` or `expect()` outside tests. Add a `.context(...)` that says what domus was doing.
-- Keep the code flat: early returns, small functions, owned types over lifetimes, no abstraction with one user, no dead code.
-- Write comments that say why, not what.
-- Ask the user before you add a dependency.
+## Writing
 
-## User-facing text
+- Before you write prose, use the `simple-english` skill. Prose is a page in `docs/src/`, the README, an error message, a comment, or a commit message.
+- Before you change `AGENTS.md`, `CODING_STANDARDS.md` or a skill, use the `writing-for-agents` skill.
+- The skills in `.claude/skills/` are unchanged copies of public skills (see the `LICENSE` file in each skill). Put rules for domus in this file or in `CODING_STANDARDS.md`, not in those copies.
 
-Error text and command output are part of the interface. A change to the `plan`, `status` or `why` text changes snapshots and trycmd cases, so make it on purpose.
+## Review
 
-An error message says what is wrong and what to do. It names the module and the file, and the full key of a config value, for example ``…/modules/kitty/module.toml: `platform.debian.files.track[0]`: …``. If an old config format causes the error, the message tells the new form.
+To review a change, use the `code-review` skill, with `main` as the fixed point. domus has no issue tracker for the skills: the spec of a change is the request of the user and the `docs/src/` page of its area.
 
 ## Tests
 
-Tests never touch the real system: no real `pacman`, `systemctl`, `sudo` or `$HOME`. Every behaviour change or bug fix gets a test. For a bug fix, the test fails without the fix.
+Tests never touch the real system: no real `pacman`, `systemctl`, `sudo` or `$HOME`. Every behaviour change or bug fix gets a test. For a bug fix, the test fails without the fix. To find the cause of a bug, use the `diagnosing-bugs` skill.
 
 | Kind | Where | Use |
 |---|---|---|
@@ -66,11 +64,11 @@ just fix     # cargo fmt, then clippy's automatic fixes
 just check   # fmt --check, clippy -D warnings, tests: must pass
 ```
 
-Read what `just fix` changed before you commit it. The task is done when `just check` passes. Also run `just deny` when dependencies changed (needs cargo-deny), and `just docs` when you changed `docs/` (needs mdBook). `just test <filter>` runs some of the tests. CI runs the tests with cargo nextest; they are the same tests. To try the binary on this machine, run `cargo install --path . --locked`.
+Read what `just fix` changed before you commit it. When `just check` passes, review the change (see "Review") and fix or report each finding. The task is done when `just check` passes after the review. Also run `just deny` when dependencies changed (needs cargo-deny), and `just docs` when you changed `docs/` (needs mdBook). `just test <filter>` runs some of the tests. CI runs the tests with cargo nextest; they are the same tests. To try the binary on this machine, run `cargo install --path . --locked`.
 
 ## Commits
 
-Use Conventional Commits without emoji: `type(scope): description`, for example `fix(files): keep the mode on adopt`. The scope is usually the module that the change touches, for example `config`, `files`, `plan` or `cli`. Add no co-author lines.
+Every commit in this repo uses Conventional Commits without emoji: `type(scope): description`, for example `fix(files): keep the mode on adopt`. The scope is usually the module that the change touches, for example `config`, `files`, `plan` or `cli`. Add no co-author lines.
 
 ## Releases
 
