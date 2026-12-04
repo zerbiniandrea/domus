@@ -272,7 +272,7 @@ pub(super) fn check_min_version_against(
 }
 
 /// `"0.2"` as `[0, 2, 0]`: one to three numbers separated by dots, the missing ones 0.
-fn parse_version(s: &str) -> Option<[u64; 3]> {
+pub(crate) fn parse_version(s: &str) -> Option<[u64; 3]> {
     let mut parts = [0; 3];
     for (i, part) in s.split('.').enumerate() {
         let slot = parts.get_mut(i)?;

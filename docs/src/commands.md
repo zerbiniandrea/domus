@@ -14,6 +14,7 @@ domus merge           # resolve conflicts in a merge tool
 domus forget /etc/x   # stop listing a leftover file, and keep it
 domus adopt -n        # list the stow symlinks that adopt would replace
 domus why kitty       # the modules that declare a module, package, path or unit
+domus self update     # update domus to the latest release
 ```
 
 The usual loop: edit a file in place, `domus status` shows it as live-changed, `domus fetch` copies it into the repository, and you commit. Or edit the repository copy and run `domus apply`.
@@ -152,3 +153,12 @@ With `--delete`, `forget` also deletes each live file, but only if its content a
 | a path | Each module that tracks it, or a path above or under it. |
 
 A name that starts with `~` or `.`, or contains `/`, is a path. A module and a package can have the same name: then `why` shows both. A name that matches nothing is an error.
+
+## domus self update
+
+`domus self update` updates domus to the latest release, if the [installer](setup.md#install) installed it. It needs no config and ignores `--root`.
+
+- It reads the receipt that the installer writes, `${XDG_CONFIG_HOME:-~/.config}/domus/domus-receipt.json`. Without a receipt, domus came from somewhere else, and `self update` says to update it the way you installed it, for example with `cargo install` or a package manager.
+- The running domus must be the one in the receipt's install folder. If another copy runs, for example one from a package manager earlier in `PATH`, `self update` refuses and names both.
+- It downloads the latest release's installer with curl and reads the version from it. If that version is not newer, it stops.
+- Otherwise it runs the installer into the same folder, without editing your shell startup files again. The installer checks the archive's sha256 and replaces the binary. Then `self update` checks that the new binary prints the new version, and prints the link to the release notes.

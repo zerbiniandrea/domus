@@ -89,7 +89,7 @@ On Linux (x86_64, aarch64; any supported distro) and macOS (Intel, Apple silicon
 curl -LsSf https://github.com/zerbiniandrea/domus/releases/latest/download/domus-installer.sh | sh
 ```
 
-Run it again to update.
+`domus self update` updates it.
 
 From source (Rust 1.100 or newer):
 
@@ -115,6 +115,7 @@ domus why kitty     # which module owns a package, file or unit
 domus adopt         # replace stow symlinks with real files
 domus init          # make this folder the machine's config
 domus guide         # the full reference, for this version
+domus self update   # update domus to the latest release
 ```
 
 `domus init` can also write an `AGENTS.md` so coding agents working in the config folder

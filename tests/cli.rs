@@ -587,3 +587,15 @@ fn guide_prints_the_reference_without_a_config() {
             .starts_with("# domus reference\n")
     );
 }
+
+#[test]
+fn self_update_without_the_installer_says_how_to_update() {
+    let env = Env::new();
+    let out = env
+        .domus(&["self", "update"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    insta::assert_snapshot!(String::from_utf8(out.stderr).unwrap(), @"error: domus was not installed with its installer (there is no /home/me/.config/domus/domus-receipt.json): update it the way you installed it, for example `cargo install --git https://github.com/zerbiniandrea/domus --locked` or your package manager");
+}

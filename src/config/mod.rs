@@ -7,6 +7,8 @@ mod raw;
 mod tests;
 mod validate;
 
+pub(crate) use validate::parse_version;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;

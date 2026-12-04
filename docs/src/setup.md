@@ -6,7 +6,7 @@
 curl -LsSf https://github.com/zerbiniandrea/domus/releases/latest/download/domus-installer.sh | sh
 ```
 
-The installer puts the binary in `~/.local/bin`. To update, run it again. The [releases page](https://github.com/zerbiniandrea/domus/releases) has the binaries too.
+The installer puts the binary in `~/.local/bin`. To update, run [`domus self update`](commands.md#domus-self-update), or run the installer again. The [releases page](https://github.com/zerbiniandrea/domus/releases) has the binaries too.
 
 To build from source, you need Rust 1.100 or newer:
 

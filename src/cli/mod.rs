@@ -11,6 +11,7 @@ pub mod git;
 pub mod init;
 pub mod merge;
 pub mod render;
+pub mod self_update;
 pub mod why;
 
 use std::ffi::OsString;
@@ -162,6 +163,19 @@ pub enum Command {
         /// A module name, a package name, or a path (~/…, absolute, or relative)
         name: String,
     },
+    /// Manage domus itself
+    #[command(name = "self")]
+    SelfCmd {
+        #[command(subcommand)]
+        command: SelfCommand,
+    },
+}
+
+/// The `self` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum SelfCommand {
+    /// Update domus to the latest release, if its installer installed it
+    Update,
 }
 
 /// What a successful command reports through its exit code.
@@ -281,6 +295,9 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
             print!("{}", init::GUIDE);
             return Ok(Outcome::Clean);
         }
+        Command::SelfCmd {
+            command: SelfCommand::Update,
+        } => return cmd_self_update(&home),
         // git runs before the config is loaded: a pull may fix a config that does not load.
         Command::Pull { .. } => git::pull(&ProcessRunner, &locate(&target, &cwd)?.0)?,
         Command::Push { args } => {
@@ -308,7 +325,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run, color),
         Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete, color),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
-        Command::Init { .. } | Command::Guide | Command::Push { .. } => {
+        Command::Init { .. } | Command::Guide | Command::Push { .. } | Command::SelfCmd { .. } => {
             unreachable!("handled above")
         }
     }
@@ -328,6 +345,25 @@ impl Command {
                 | Self::Forget { .. }
         )
     }
+}
+
+/// Updates the running binary, which is outside `--root` and the config.
+fn cmd_self_update(home: &Path) -> Result<Outcome> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from);
+    let receipt = self_update::receipt_path(home, xdg.as_deref());
+    let exe = std::env::current_exe().context("cannot find the running domus binary")?;
+    let download = tempfile::tempdir().context("cannot create a temporary folder")?;
+    let line = self_update::update(
+        &ProcessRunner,
+        &self_update::Install {
+            receipt: &receipt,
+            exe: &exe,
+            version: env!("CARGO_PKG_VERSION"),
+            download_dir: download.path(),
+        },
+    )?;
+    println!("{line}");
+    Ok(Outcome::Clean)
 }
 
 /// The target from `--root` and `$HOME`.
