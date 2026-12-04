@@ -59,16 +59,14 @@ Review every changed insta snapshot. Do not commit `*.pending-snap` or `*.snap.n
 
 ## Before a task is done
 
-Run what CI runs. The task is done when all of these pass:
+The `justfile` runs what CI runs. After each change, and always before a commit, run:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-features      # CI uses cargo nextest, with the same tests
-cargo deny check                        # when dependencies changed, needs cargo-deny
+just fix     # cargo fmt, then clippy's automatic fixes
+just check   # fmt --check, clippy -D warnings, tests: must pass
 ```
 
-If you changed `docs/`, also run `mdbook build docs` when mdBook is installed. To try the binary on this machine, run `cargo install --path . --locked`.
+Read what `just fix` changed before you commit it. The task is done when `just check` passes. Also run `just deny` when dependencies changed (needs cargo-deny), and `just docs` when you changed `docs/` (needs mdBook). `just test <filter>` runs some of the tests. CI runs the tests with cargo nextest; they are the same tests. To try the binary on this machine, run `cargo install --path . --locked`.
 
 ## Commits
 
