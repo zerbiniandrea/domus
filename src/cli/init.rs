@@ -14,6 +14,8 @@ use crate::config::{MODULES_DIR, PROFILE_FILE};
 use crate::files::home_in_root;
 use crate::model::Target;
 
+use super::render::{self, Paint};
+
 /// The registration file, under the target's home.
 pub const REGISTRATION: &str = ".config/domus/config.toml";
 
@@ -79,6 +81,8 @@ pub struct InitInput<'a> {
     pub agents: Agents,
     /// Offer `git init` for a new config outside a git repository.
     pub git: bool,
+    /// Use ANSI colors in the output.
+    pub color: bool,
     /// Runs `git`.
     pub runner: &'a dyn CommandRunner,
 }
@@ -99,6 +103,67 @@ pub trait Ask {
     fn ask(&mut self, question: &str, default: bool) -> Result<bool>;
     /// One line of free text; empty takes the default the prompt names.
     fn line(&mut self, prompt: &str) -> Result<String>;
+    /// Whether a question was shown, so the output after it starts with a blank line.
+    fn prompted(&self) -> bool;
+}
+
+/// `init`'s output: sections apart by a blank line, colored like `plan`'s.
+struct Report<'a> {
+    out: &'a mut dyn Write,
+    color: bool,
+    /// Something is on the screen already, so the next section starts with a blank line.
+    started: bool,
+}
+
+impl Report<'_> {
+    fn paint(&self, p: Paint, text: &str) -> String {
+        render::paint(self.color, p, text)
+    }
+
+    fn line(&mut self, text: &str) -> Result<()> {
+        writeln!(self.out, "{text}").context("cannot write output")?;
+        self.started = true;
+        Ok(())
+    }
+
+    fn gap(&mut self) -> Result<()> {
+        if self.started {
+            writeln!(self.out).context("cannot write output")?;
+        }
+        Ok(())
+    }
+
+    fn section(&mut self, title: &str) -> Result<()> {
+        self.gap()?;
+        let title = self.paint(Paint::Bold, title);
+        self.line(&title)
+    }
+
+    /// `  + <text>`: something `init` made.
+    fn item(&mut self, text: &str) -> Result<()> {
+        let marker = self.paint(Paint::Green, "+");
+        self.line(&format!("  {marker} {text}"))
+    }
+
+    /// `  ~ <text>`: something `init` changed.
+    fn changed(&mut self, text: &str) -> Result<()> {
+        let marker = self.paint(Paint::Yellow, "~");
+        self.line(&format!("  {marker} {text}"))
+    }
+
+    /// Continuation lines (a command's stderr) are indented under the label.
+    fn warning(&mut self, text: &str) -> Result<()> {
+        let label = self.paint(Paint::Yellow, "warning:");
+        let text = text.trim_end().replace('\n', "\n    ");
+        self.line(&format!("  {label} {text}"))
+    }
+
+    /// The outcome, after a blank line.
+    fn done(&mut self, text: &str) -> Result<()> {
+        self.gap()?;
+        let mark = self.paint(Paint::Green, "✓");
+        self.line(&format!("{mark} {text}"))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -147,125 +212,182 @@ fn register(target: &Target, dir: &Path) -> Result<()> {
     fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
+/// `path` as the user would type it: `~/…` under the home folder. Only on the real root:
+/// under `--root`, `~` would name the user's own home, not the one in the root.
+fn tilde(target: &Target, path: &Path) -> String {
+    let rest = (target.root == Path::new("/"))
+        .then(|| path.strip_prefix(&target.home).ok())
+        .flatten();
+    match rest {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// What a new config gets, all asked before anything is written, so that declining
+/// leaves no half-made config.
+struct NewConfig {
+    agents: bool,
+    git: bool,
+    remote: Option<String>,
+}
+
 /// Sets up the chosen folder as this machine's config: creates it when it has no
 /// `domus.toml`, then registers it.
 pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<()> {
+    let r = &mut Report {
+        out,
+        color: input.color,
+        started: false,
+    };
     let previous = registered(input.target)?;
     let dir = &match input.dir {
         Some(arg) => match arg.to_str().filter(|a| is_git_url(a)) {
-            Some(url) => clone(input, url, ask, out)?,
+            Some(url) => clone(input, url, ask)?,
             None => input.cwd.join(arg),
         },
-        None => choose_dir(input, ask, out)?,
+        None => choose_dir(input, ask, r)?,
     };
-    let shown = dir.display();
+    let shown = tilde(input.target, dir);
     let exists = dir.join(PROFILE_FILE).is_file();
 
-    if exists {
-        if input.agents == Agents::Add && !dir.join(AGENTS_FILE).exists() {
-            write_new(&dir.join(AGENTS_FILE), AGENTS_BLOCK, out)?;
-        }
-        refresh_agents_block(dir, out)?;
+    let new = if exists {
+        None
     } else {
-        // Without a folder argument, choosing the folder was the confirmation.
-        if input.dir.is_some()
-            && !ask.ask(
-                &format!("Create a domus config ({PROFILE_FILE}, {MODULES_DIR}/) in {shown}?"),
-                true,
-            )?
-        {
-            bail!("aborted");
+        Some(ask_new(input, dir, &shown, ask)?)
+    };
+    // Compared as registered, symlink-free; a folder still to be made has no symlinks to
+    // resolve.
+    let same = previous
+        .as_ref()
+        .is_some_and(|prev| *prev == dir.canonicalize().unwrap_or_else(|_| dir.clone()));
+    if let Some(prev) = previous.as_ref().filter(|_| !same) {
+        let prev = tilde(input.target, prev);
+        let question = format!(
+            "This machine's config is {prev}. Switch to {shown}? (state.json keeps the last \
+             sync of the old one: run `domus status` after switching)"
+        );
+        if !ask.ask(&question, false)? {
+            bail!("aborted: this machine's config is still {prev}");
         }
-        // Asked before anything is written, so declining leaves no half-made config.
-        let agents = !dir.join(AGENTS_FILE).exists()
-            && match input.agents {
-                Agents::Ask => {
-                    ask.ask("Add an AGENTS.md for coding agents working in it?", true)?
-                }
-                Agents::Add => true,
-                Agents::Skip => false,
-            };
-        // Not shown at all when the folder is already in a repository, as in a dotfiles
-        // repo that holds the config in a subfolder.
-        let git = input.git
-            && !in_git_repo(dir)
-            && git_available(input.runner)
-            && ask.ask("Set up a git repository in it (`git init`)?", true)?;
-        create(dir, agents, out)?;
-        if git && git_init(input.runner, dir, out)? {
-            add_remote(input.runner, dir, ask, out)?;
+    }
+
+    r.started |= ask.prompted();
+    match &new {
+        None => update_existing(input, dir, &shown, r)?,
+        Some(new) => {
+            r.section(&format!("Creating {shown}"))?;
+            create(dir, new.agents, r)?;
+            if new.git
+                && git_init(input.runner, dir, &shown, r)?
+                && let Some(url) = &new.remote
+            {
+                add_remote(input.runner, dir, url, r)?;
+            }
         }
     }
     // Registered symlink-free, as the lookup from a working directory sees it.
     let dir = &dir
         .canonicalize()
-        .with_context(|| format!("cannot access {shown}"))?;
-    let shown = dir.display();
-
-    match previous {
-        Some(prev) if prev == *dir => {
-            writeln!(out, "{shown} is already this machine's config")?;
-        }
-        Some(prev) => {
-            let question = format!(
-                "This machine's config is {}. Switch to {shown}? (state.json keeps the last \
-                 sync of the old one: run `domus status` after switching)",
-                prev.display()
-            );
-            if !ask.ask(&question, false)? {
-                bail!("aborted: this machine's config is still {}", prev.display());
-            }
-            register(input.target, dir)?;
-            writeln!(out, "this machine's config is now {shown}")?;
-        }
-        None => {
-            register(input.target, dir)?;
-            writeln!(out, "this machine's config is now {shown}")?;
-        }
+        .with_context(|| format!("cannot access {}", dir.display()))?;
+    let shown = tilde(input.target, dir);
+    if same {
+        r.done(&format!("{shown} is already this machine's config"))?;
+    } else {
+        register(input.target, dir)?;
+        r.done(&format!("This machine's config is now {shown}"))?;
     }
+
+    r.section("Next")?;
     if exists {
-        writeln!(out, "next: run `domus plan`")?;
-        return Ok(());
+        return r.line("  domus plan");
     }
     // From elsewhere the registered config is found too, but `cd` puts the user where the
     // guide's steps (writing module files) happen.
-    let cd = if input.cwd.canonicalize().ok().as_ref() == Some(dir) {
-        String::new()
+    if input.cwd.canonicalize().ok().as_ref() != Some(dir) {
+        r.line(&format!("  cd {shown}"))?;
+    }
+    r.line(&format!("  follow \"{START_SECTION}\" in `domus guide`"))?;
+    let url = r.paint(Paint::Dim, &format!("(also at {START_URL})"));
+    r.line(&format!("  {url}"))
+}
+
+/// The questions for a folder without a `domus.toml`.
+fn ask_new(input: &InitInput<'_>, dir: &Path, shown: &str, ask: &mut dyn Ask) -> Result<NewConfig> {
+    // Without a folder argument, choosing the folder was the confirmation.
+    if input.dir.is_some()
+        && !ask.ask(
+            &format!("Create a domus config ({PROFILE_FILE}, {MODULES_DIR}/) in {shown}?"),
+            true,
+        )?
+    {
+        bail!("aborted");
+    }
+    let agents = !dir.join(AGENTS_FILE).exists()
+        && match input.agents {
+            Agents::Ask => ask.ask("Add an AGENTS.md for coding agents working in it?", true)?,
+            Agents::Add => true,
+            Agents::Skip => false,
+        };
+    // Not shown at all when the folder is already in a repository, as in a dotfiles
+    // repo that holds the config in a subfolder.
+    let git = input.git
+        && !in_git_repo(dir)
+        && git_available(input.runner)
+        && ask.ask("Set up a git repository in it (`git init`)?", true)?;
+    let remote = if git { ask_remote(ask)? } else { None };
+    Ok(NewConfig {
+        agents,
+        git,
+        remote,
+    })
+}
+
+/// An existing config only gets its `AGENTS.md` added (`--agents`) or refreshed.
+fn update_existing(input: &InitInput<'_>, dir: &Path, shown: &str, r: &mut Report) -> Result<()> {
+    let path = dir.join(AGENTS_FILE);
+    let add = input.agents == Agents::Add && !path.exists();
+    if add {
+        fs::write(&path, AGENTS_BLOCK)
+            .with_context(|| format!("cannot write {}", path.display()))?;
+    }
+    let refreshed = refresh_agents_block(dir)?;
+    if !add && !refreshed {
+        return Ok(());
+    }
+    r.section(&format!("Updating {shown}"))?;
+    if add {
+        r.item(AGENTS_FILE)
     } else {
-        format!("cd {shown}, then ")
-    };
-    writeln!(
-        out,
-        "next: {cd}follow \"{START_SECTION}\" in `domus guide`\n      (also at {START_URL})"
-    )?;
-    Ok(())
+        r.changed(&format!("{AGENTS_FILE} (domus section updated)"))
+    }
 }
 
 /// Without a folder argument: says which folder domus would use, and lets the user type
 /// another. A `cwd` that already is a config is taken as it is.
-fn choose_dir(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<PathBuf> {
+fn choose_dir(input: &InitInput<'_>, ask: &mut dyn Ask, r: &mut Report) -> Result<PathBuf> {
     let cwd = input.cwd;
     if cwd.join(PROFILE_FILE).is_file() {
         return Ok(cwd.to_path_buf());
     }
     let home = home_in_root(input.target)?;
-    let is_home = cwd.canonicalize().ok() == home.canonicalize().ok();
-    let note = if is_home {
-        ", which is your home folder: a subfolder such as ~/domus keeps the config apart"
-    } else {
-        ""
-    };
-    writeln!(
-        out,
-        "domus will set up a config in {} (the current directory{note}).",
-        cwd.display()
-    )?;
+    let shown = tilde(input.target, cwd);
+    r.line(&format!(
+        "domus will set up a config in the current directory, {shown}"
+    ))?;
+    if cwd.canonicalize().ok() == home.canonicalize().ok() {
+        let note = r.paint(Paint::Yellow, "note:");
+        r.line(&format!(
+            "{note} this is your home folder: a subfolder such as ~/domus keeps the config apart"
+        ))?;
+    }
     let answer = ask.line(
         "Press Enter to use it, type another folder, or paste a git URL to clone your config:",
     )?;
     let answer = answer.trim();
     if is_git_url(answer) {
-        return clone(input, answer, ask, out);
+        return clone(input, answer, ask);
     }
     resolve(input, answer, cwd)
 }
@@ -303,13 +425,9 @@ fn repo_name(url: &str) -> &str {
 }
 
 /// Clones `url` into a folder the user confirms (default: `<cwd>/<repo name>`), and
-/// returns it. The clone must have a `domus.toml` at its root.
-fn clone(
-    input: &InitInput<'_>,
-    url: &str,
-    ask: &mut dyn Ask,
-    out: &mut dyn Write,
-) -> Result<PathBuf> {
+/// returns it. The clone must have a `domus.toml` at its root. git's own output says
+/// that it cloned.
+fn clone(input: &InitInput<'_>, url: &str, ask: &mut dyn Ask) -> Result<PathBuf> {
     if !git_available(input.runner) {
         bail!(
             "cloning {url} needs git: install it, or clone the repository yourself and run `domus init <folder>`"
@@ -318,7 +436,7 @@ fn clone(
     let default = input.cwd.join(repo_name(url));
     let answer = ask.line(&format!(
         "Clone into {}? Press Enter, or type another folder:",
-        default.display()
+        tilde(input.target, &default)
     ))?;
     let dir = resolve(input, answer.trim(), &default)?;
     // On the terminal, so git can show progress and ask for a passphrase or password.
@@ -327,7 +445,6 @@ fn clone(
     if !status.success() {
         bail!("`{cmd}` failed ({status})");
     }
-    writeln!(out, "cloned {url} into {}", dir.display())?;
     if !dir.join(PROFILE_FILE).is_file() {
         bail!(
             "{} has no {PROFILE_FILE} at its root, so it is not a domus config: if the config \
@@ -338,47 +455,43 @@ fn clone(
     Ok(dir)
 }
 
-/// After `git init`: asks for a remote to push to, and adds it as `origin`. Skipped with an
-/// empty answer (the default without a terminal); a failure only warns.
-fn add_remote(
-    runner: &dyn CommandRunner,
-    dir: &Path,
-    ask: &mut dyn Ask,
-    out: &mut dyn Write,
-) -> Result<()> {
-    let url = ask.line(
-        "Remote to push to, e.g. git@github.com:you/dotfiles (Enter to skip; you can add it later):",
-    )?;
+/// Asked with the other questions, before `git init`: a remote to push to. `None` for an
+/// empty answer (the default without a terminal).
+fn ask_remote(ask: &mut dyn Ask) -> Result<Option<String>> {
+    let url =
+        ask.line("Remote to push to, such as git@github.com:you/dotfiles (Enter to skip):")?;
     let url = url.trim();
-    if url.is_empty() {
-        return Ok(());
-    }
+    Ok((!url.is_empty()).then(|| url.to_owned()))
+}
+
+/// Adds `url` as `origin`; a failure only warns.
+fn add_remote(runner: &dyn CommandRunner, dir: &Path, url: &str, r: &mut Report) -> Result<()> {
     let cmd = Cmd::new("git")
         .arg("-C")
         .arg(dir)
         .args(["remote", "add", "origin", url]);
     match runner.output(&cmd) {
-        Ok(o) if o.status.success() => writeln!(out, "added the remote origin: {url}")?,
-        Ok(o) => writeln!(
-            out,
-            "warning: {}",
-            BackendError::command_failed(cmd.to_string(), o.status, &o.stderr)
-        )?,
-        Err(e) => writeln!(out, "warning: {e}")?,
+        Ok(o) if o.status.success() => r.item(&format!("remote origin: {url}")),
+        Ok(o) => r.warning(
+            &BackendError::command_failed(cmd.to_string(), o.status, &o.stderr).to_string(),
+        ),
+        Err(e) => r.warning(&e.to_string()),
     }
-    Ok(())
 }
 
-fn create(dir: &Path, agents: bool, out: &mut dyn Write) -> Result<()> {
+fn create(dir: &Path, agents: bool, r: &mut Report) -> Result<()> {
     let modules = dir.join(MODULES_DIR);
     fs::create_dir_all(&modules).with_context(|| format!("cannot create {}", modules.display()))?;
-    writeln!(out, "created {}/", modules.display())?;
-    write_new(&dir.join(PROFILE_FILE), &profile_template(), out)?;
+    r.item(&format!("{MODULES_DIR}/"))?;
+    write_new(dir, PROFILE_FILE, &profile_template(), r)?;
     if agents {
-        write_new(&dir.join(AGENTS_FILE), AGENTS_BLOCK, out)?;
+        write_new(dir, AGENTS_FILE, AGENTS_BLOCK, r)?;
     }
     // One written by hand before keeps its content; only the block is domus's.
-    refresh_agents_block(dir, out)
+    if refresh_agents_block(dir)? {
+        r.changed(&format!("{AGENTS_FILE} (domus section updated)"))?;
+    }
+    Ok(())
 }
 
 /// Whether `dir` or a folder above it has a `.git` (a folder, or a file in a worktree).
@@ -400,45 +513,41 @@ fn git_available(runner: &dyn CommandRunner) -> bool {
 
 /// A failure only warns: the config is made, and `git init` can be run by hand. Returns
 /// whether the repository was made.
-fn git_init(runner: &dyn CommandRunner, dir: &Path, out: &mut dyn Write) -> Result<bool> {
+fn git_init(runner: &dyn CommandRunner, dir: &Path, shown: &str, r: &mut Report) -> Result<bool> {
     let cmd = Cmd::new("git").args(["init", "--quiet"]).arg(dir);
     let failure = match runner.output(&cmd) {
         Ok(o) if o.status.success() => {
-            writeln!(out, "created a git repository in {}", dir.display())?;
+            r.item("git repository")?;
             return Ok(true);
         }
         Ok(o) => BackendError::command_failed(cmd.to_string(), o.status, &o.stderr),
         Err(e) => e,
     };
-    writeln!(
-        out,
-        "warning: {failure}\nrun `git init` in {} yourself",
-        dir.display()
-    )?;
+    r.warning(&format!("{failure}\nrun `git init` in {shown} yourself"))?;
     Ok(false)
 }
 
-fn write_new(path: &Path, text: &str, out: &mut dyn Write) -> Result<()> {
-    fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
-    writeln!(out, "created {}", path.display())?;
-    Ok(())
+fn write_new(dir: &Path, name: &str, text: &str, r: &mut Report) -> Result<()> {
+    let path = dir.join(name);
+    fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
+    r.item(name)
 }
 
-/// Rewrites the domus block of an existing `AGENTS.md`; a file without one stays as is
-/// (the block was removed on purpose, or never wanted).
-fn refresh_agents_block(dir: &Path, out: &mut dyn Write) -> Result<()> {
+/// Rewrites the domus block of an existing `AGENTS.md`, and returns whether it changed; a
+/// file without one stays as is (the block was removed on purpose, or never wanted).
+fn refresh_agents_block(dir: &Path) -> Result<bool> {
     let path = dir.join(AGENTS_FILE);
     let Ok(text) = fs::read_to_string(&path) else {
-        return Ok(());
+        return Ok(false);
     };
     let Some(updated) = replace_block(&text, AGENTS_BLOCK) else {
-        return Ok(());
+        return Ok(false);
     };
-    if updated != text {
-        fs::write(&path, updated).with_context(|| format!("cannot write {}", path.display()))?;
-        writeln!(out, "updated the domus section of {}", path.display())?;
+    if updated == text {
+        return Ok(false);
     }
-    Ok(())
+    fs::write(&path, updated).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(true)
 }
 
 /// `text` with its domus block replaced by `block`; `None` without a complete block.
@@ -487,6 +596,24 @@ mod tests {
     use crate::backend::{FakeRunner, Reply};
 
     #[test]
+    fn tilde_shortens_the_home_folder_only_on_the_real_root() {
+        let mut t = Target {
+            root: PathBuf::from("/"),
+            home: PathBuf::from("/home/me"),
+            sudo: "sudo".into(),
+        };
+        assert_eq!(tilde(&t, Path::new("/home/me")), "~");
+        assert_eq!(tilde(&t, Path::new("/home/me/domus")), "~/domus");
+        assert_eq!(tilde(&t, Path::new("/home/meme")), "/home/meme");
+        assert_eq!(tilde(&t, Path::new("/srv/domus")), "/srv/domus");
+        t.root = PathBuf::from("/mnt");
+        assert_eq!(
+            tilde(&t, Path::new("/mnt/home/me/domus")),
+            "/mnt/home/me/domus"
+        );
+    }
+
+    #[test]
     fn guide_has_every_page_of_the_docs_site_in_order() {
         let summary = include_str!("../../docs/src/SUMMARY.md");
         let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/src");
@@ -521,6 +648,10 @@ mod tests {
         fn line(&mut self, prompt: &str) -> Result<String> {
             self.asked.push(prompt.to_owned());
             Ok(self.lines.remove(0).to_owned())
+        }
+
+        fn prompted(&self) -> bool {
+            !self.asked.is_empty()
         }
     }
 
@@ -593,6 +724,7 @@ mod tests {
                 dir,
                 agents,
                 git: true,
+                color: false,
                 runner,
             },
             &mut ask,
@@ -618,12 +750,18 @@ mod tests {
             ]
         );
         insta::assert_snapshot!(out, @r#"
-        created [TMP]/domus/modules/
-        created [TMP]/domus/domus.toml
-        created [TMP]/domus/AGENTS.md
-        this machine's config is now [TMP]/domus
-        next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
-              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+
+        Creating [TMP]/domus
+          + modules/
+          + domus.toml
+          + AGENTS.md
+
+        ✓ This machine's config is now [TMP]/domus
+
+        Next
+          cd [TMP]/domus
+          follow "Start a new config" in `domus guide`
+          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
         "#);
         assert!(dir.join("modules").is_dir());
         assert_eq!(
@@ -673,17 +811,24 @@ mod tests {
             ]
         );
         insta::assert_snapshot!(out, @r#"
-        created [TMP]/domus/modules/
-        created [TMP]/domus/domus.toml
-        created a git repository in [TMP]/domus
-        added the remote origin: git@github.com:me/dotfiles
-        this machine's config is now [TMP]/domus
-        next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
-              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+
+        Creating [TMP]/domus
+          + modules/
+          + domus.toml
+          + git repository
+          + remote origin: git@github.com:me/dotfiles
+
+        ✓ This machine's config is now [TMP]/domus
+
+        Next
+          cd [TMP]/domus
+          follow "Start a new config" in `domus guide`
+          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
         "#);
     }
 
-    const REMOTE_PROMPT: &str = "Remote to push to, e.g. git@github.com:you/dotfiles (Enter to skip; you can add it later):";
+    const REMOTE_PROMPT: &str =
+        "Remote to push to, such as git@github.com:you/dotfiles (Enter to skip):";
 
     #[test]
     fn an_empty_remote_adds_none() {
@@ -766,9 +911,11 @@ mod tests {
         );
         assert!(calls[0].interactive);
         insta::assert_snapshot!(out, @r"
-        cloned git@github.com:me/dotfiles.git into [TMP]/dotfiles
-        this machine's config is now [TMP]/dotfiles
-        next: run `domus plan`
+
+        ✓ This machine's config is now [TMP]/dotfiles
+
+        Next
+          domus plan
         ");
         assert_eq!(registered(&target(tmp.path())).unwrap(), Some(dir));
     }
@@ -894,18 +1041,34 @@ mod tests {
             format!("git init --quiet {}", dir.display()),
             Reply::exit(128, "", "fatal: boom\n"),
         );
-        // No remote question after a failed `git init`: Answers has no line to give.
-        let (res, _, out) = run_with(tmp.path(), &dir, vec![true, false, true], &runner);
+        // The remote is asked before `git init`, and not added after it failed.
+        let (res, _, out) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(&dir),
+            Answers {
+                yes_no: vec![true, false, true],
+                lines: vec!["git@github.com:me/dotfiles"],
+                ..Answers::default()
+            },
+            &runner,
+        );
         res.unwrap();
         insta::assert_snapshot!(out, @r#"
-        created [TMP]/domus/modules/
-        created [TMP]/domus/domus.toml
-        warning: `git init --quiet [TMP]/domus` failed (exit code 128):
-        fatal: boom
-        run `git init` in [TMP]/domus yourself
-        this machine's config is now [TMP]/domus
-        next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
-              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+
+        Creating [TMP]/domus
+          + modules/
+          + domus.toml
+          warning: `git init --quiet [TMP]/domus` failed (exit code 128):
+            fatal: boom
+            run `git init` in [TMP]/domus yourself
+
+        ✓ This machine's config is now [TMP]/domus
+
+        Next
+          cd [TMP]/domus
+          follow "Start a new config" in `domus guide`
+          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
         "#);
     }
 
@@ -941,9 +1104,13 @@ mod tests {
         res.unwrap();
         assert_eq!(asked, Vec::<String>::new());
         insta::assert_snapshot!(out, @r"
-        created [TMP]/cloned/AGENTS.md
-        this machine's config is now [TMP]/cloned
-        next: run `domus plan`
+        Updating [TMP]/cloned
+          + AGENTS.md
+
+        ✓ This machine's config is now [TMP]/cloned
+
+        Next
+          domus plan
         ");
         assert_eq!(
             fs::read_to_string(dir.join("AGENTS.md")).unwrap(),
@@ -1040,12 +1207,17 @@ mod tests {
             ]
         );
         insta::assert_snapshot!(out, @r#"
-        domus will set up a config in [TMP]/work (the current directory).
-        created [TMP]/work/modules/
-        created [TMP]/work/domus.toml
-        this machine's config is now [TMP]/work
-        next: follow "Start a new config" in `domus guide`
-              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        domus will set up a config in the current directory, [TMP]/work
+
+        Creating [TMP]/work
+          + modules/
+          + domus.toml
+
+        ✓ This machine's config is now [TMP]/work
+
+        Next
+          follow "Start a new config" in `domus guide`
+          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
         "#);
     }
 
@@ -1067,12 +1239,19 @@ mod tests {
         );
         res.unwrap();
         insta::assert_snapshot!(out, @r#"
-        domus will set up a config in [TMP]/root/home/me (the current directory, which is your home folder: a subfolder such as ~/domus keeps the config apart).
-        created [TMP]/root/home/me/domus/modules/
-        created [TMP]/root/home/me/domus/domus.toml
-        this machine's config is now [TMP]/root/home/me/domus
-        next: cd [TMP]/root/home/me/domus, then follow "Start a new config" in `domus guide`
-              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        domus will set up a config in the current directory, [TMP]/root/home/me
+        note: this is your home folder: a subfolder such as ~/domus keeps the config apart
+
+        Creating [TMP]/root/home/me/domus
+          + modules/
+          + domus.toml
+
+        ✓ This machine's config is now [TMP]/root/home/me/domus
+
+        Next
+          cd [TMP]/root/home/me/domus
+          follow "Start a new config" in `domus guide`
+          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
         "#);
         assert!(!home.join("domus.toml").exists());
 
@@ -1102,8 +1281,10 @@ mod tests {
         res.unwrap();
         assert_eq!(asked, Vec::<String>::new());
         insta::assert_snapshot!(out, @r"
-        this machine's config is now [TMP]/cloned
-        next: run `domus plan`
+        ✓ This machine's config is now [TMP]/cloned
+
+        Next
+          domus plan
         ");
     }
 
@@ -1123,17 +1304,41 @@ mod tests {
         res.unwrap();
         assert_eq!(asked, Vec::<String>::new());
         insta::assert_snapshot!(out, @r"
-        this machine's config is now [TMP]/cloned
-        next: run `domus plan`
+        ✓ This machine's config is now [TMP]/cloned
+
+        Next
+          domus plan
         ");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 
         let (res, _, out) = run(tmp.path(), &dir, vec![]);
         res.unwrap();
         insta::assert_snapshot!(out, @r"
-        [TMP]/cloned is already this machine's config
-        next: run `domus plan`
+        ✓ [TMP]/cloned is already this machine's config
+
+        Next
+          domus plan
         ");
+    }
+
+    #[test]
+    fn declining_the_switch_creates_nothing() {
+        let tmp = tempdir();
+        let a = tmp.path().join("a");
+        fs::create_dir_all(&a).unwrap();
+        fs::write(a.join("domus.toml"), "").unwrap();
+        run(tmp.path(), &a, vec![]).0.unwrap();
+
+        let b = tmp.path().join("b");
+        let (res, asked, out) = run(tmp.path(), &b, vec![true, true, false]);
+        assert!(res.unwrap_err().to_string().starts_with("aborted"));
+        assert!(
+            asked[2].starts_with("This machine's config is [TMP]/a."),
+            "{asked:?}"
+        );
+        assert_eq!(out, "");
+        assert!(!b.exists());
+        assert_eq!(registered(&target(tmp.path())).unwrap(), Some(a));
     }
 
     #[test]
@@ -1170,7 +1375,7 @@ mod tests {
         let (res, _, out) = run(tmp.path(), &dir, vec![]);
         res.unwrap();
         assert!(
-            out.starts_with("updated the domus section of [TMP]/domus/AGENTS.md\n"),
+            out.starts_with("Updating [TMP]/domus\n  ~ AGENTS.md (domus section updated)\n"),
             "{out}"
         );
         let text = fs::read_to_string(dir.join("AGENTS.md")).unwrap();

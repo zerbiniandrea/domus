@@ -43,6 +43,15 @@ impl Paint {
     }
 }
 
+/// `text` in `paint` when `color` is on.
+pub(super) fn paint(color: bool, paint: Paint, text: &str) -> String {
+    if color {
+        format!("\x1b[{}m{text}\x1b[0m", paint.code())
+    } else {
+        text.to_owned()
+    }
+}
+
 pub(super) struct Out {
     pub(super) opts: RenderOptions,
     pub(super) buf: String,
@@ -56,12 +65,8 @@ impl Out {
         }
     }
 
-    pub(super) fn paint(&self, paint: Paint, text: &str) -> String {
-        if self.opts.color {
-            format!("\x1b[{}m{text}\x1b[0m", paint.code())
-        } else {
-            text.to_owned()
-        }
+    pub(super) fn paint(&self, p: Paint, text: &str) -> String {
+        paint(self.opts.color, p, text)
     }
 
     pub(super) fn line(&mut self, text: &str) {

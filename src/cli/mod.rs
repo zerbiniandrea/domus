@@ -27,7 +27,7 @@ use crate::config::{ConfigError, PROFILE_FILE};
 use crate::files::{State, Sudo, find_leftovers};
 use crate::model::{Config, ModuleName, Target};
 use crate::plan::{self, PlanInput, enabled_modules, inspect_all};
-use render::RenderOptions;
+use render::{Paint, RenderOptions};
 
 /// Declarative system and dotfiles manager for a single Arch Linux machine.
 #[derive(Debug, Parser)]
@@ -235,6 +235,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         .context("HOME is not set")?;
     let target = target(cli, &home)?;
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
+    let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     match &cli.command {
         Command::Init {
             dir,
@@ -254,6 +255,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
                         _ => init::Agents::Ask,
                     },
                     git: !no_git,
+                    color,
                     runner: &ProcessRunner,
                 },
                 *yes,
@@ -275,7 +277,6 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
     if let Some(note) = ws.note.as_ref().filter(|_| cli.command.writes()) {
         eprintln!("note: {note}");
     }
-    let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let opts = |diff: bool| RenderOptions {
         color,
         diff: diff || cli.verbose > 0,
@@ -364,7 +365,12 @@ fn locate(target: &Target, cwd: &Path) -> Result<(PathBuf, Option<String>)> {
 }
 
 fn cmd_init(input: &init::InitInput<'_>, yes: bool) -> Result<Outcome> {
-    init::init(input, &mut TerminalAsk { yes }, &mut io::stdout().lock())?;
+    let mut ask = TerminalAsk {
+        yes,
+        color: input.color,
+        prompted: false,
+    };
+    init::init(input, &mut ask, &mut io::stdout().lock())?;
     Ok(Outcome::Clean)
 }
 
@@ -372,6 +378,23 @@ fn cmd_init(input: &init::InitInput<'_>, yes: bool) -> Result<Outcome> {
 /// that declines (then stdin must be a terminal or `--yes` given).
 struct TerminalAsk {
     yes: bool,
+    color: bool,
+    prompted: bool,
+}
+
+impl TerminalAsk {
+    /// `? <prompt> <hint> `, then the answer.
+    fn read(&mut self, prompt: &str, hint: &str) -> Result<String> {
+        self.prompted = true;
+        let marker = render::paint(self.color, Paint::Cyan, "?");
+        let prompt = render::paint(self.color, Paint::Bold, prompt);
+        let hint = if hint.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", render::paint(self.color, Paint::Dim, hint))
+        };
+        read_answer(&format!("{marker} {prompt}{hint} "))
+    }
 }
 
 impl init::Ask for TerminalAsk {
@@ -386,7 +409,7 @@ impl init::Ask for TerminalAsk {
             bail!("{question}\nstdin is not a terminal; pass --yes to answer yes");
         }
         let hint = if default { "[Y/n]" } else { "[y/N]" };
-        let answer = read_answer(&format!("{question} {hint} "))?;
+        let answer = self.read(question, hint)?;
         Ok(match answer.trim().to_ascii_lowercase().as_str() {
             "" => default,
             a => matches!(a, "y" | "yes"),
@@ -398,7 +421,11 @@ impl init::Ask for TerminalAsk {
         if self.yes || !io::stdin().is_terminal() {
             return Ok(String::new());
         }
-        read_answer(&format!("{prompt} "))
+        self.read(prompt, "")
+    }
+
+    fn prompted(&self) -> bool {
+        self.prompted
     }
 }
 

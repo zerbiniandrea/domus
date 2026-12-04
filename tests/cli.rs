@@ -474,13 +474,18 @@ fn init_creates_registers_and_is_found_from_anywhere() {
         .get_output()
         .clone();
     insta::assert_snapshot!(env.filter(&String::from_utf8(out.stdout).unwrap()), @r#"
-    domus will set up a config in [TMP]/new (the current directory).
-    created [TMP]/new/modules/
-    created [TMP]/new/domus.toml
-    created [TMP]/new/AGENTS.md
-    this machine's config is now [TMP]/new
-    next: follow "Start a new config" in `domus guide`
-          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+    domus will set up a config in the current directory, [TMP]/new
+
+    Creating [TMP]/new
+      + modules/
+      + domus.toml
+      + AGENTS.md
+
+    ✓ This machine's config is now [TMP]/new
+
+    Next
+      follow "Start a new config" in `domus guide`
+      (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
     "#);
     assert!(env.read("new/AGENTS.md").contains("`domus guide`"));
     assert!(!env.path("new/.git").exists());
