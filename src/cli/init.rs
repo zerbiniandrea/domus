@@ -534,7 +534,7 @@ pub const GUIDE: &str = concat!(
 mod tests {
     use super::*;
 
-    use crate::backend::{FakeRunner, Reply};
+    use crate::backend::{FakeRunner, Invocation, Reply};
 
     #[test]
     fn tilde_shortens_the_home_folder_only_on_the_real_root() {
@@ -606,6 +606,23 @@ mod tests {
 
     /// `init` canonicalizes the config path, and on macOS the temp dir sits behind a
     /// symlink (`/var` -> `/private/var`), so start from the canonical path.
+    /// The calls after the macOS check for the Command Line Tools in `git_available`, so
+    /// that the same assertions hold on every platform.
+    fn git_calls(runner: &FakeRunner) -> Vec<Invocation> {
+        runner
+            .invocations()
+            .into_iter()
+            .filter(|call| call.cmd.program != "xcode-select")
+            .collect()
+    }
+
+    fn git_lines(runner: &FakeRunner) -> Vec<String> {
+        git_calls(runner)
+            .iter()
+            .map(|call| call.cmd.to_string())
+            .collect()
+    }
+
     fn tempdir() -> tempfile::TempDir {
         tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
     }
@@ -742,7 +759,7 @@ mod tests {
         assert_eq!(asked[2], GIT_QUESTION);
         assert_eq!(asked[3], REMOTE_PROMPT);
         assert_eq!(
-            runner.command_lines(),
+            git_lines(&runner),
             [
                 format!("git init --quiet {}", dir.display()),
                 format!(
@@ -789,7 +806,7 @@ mod tests {
         );
         res.unwrap();
         assert_eq!(
-            runner.command_lines(),
+            git_lines(&runner),
             [format!("git init --quiet {}", dir.display())]
         );
     }
@@ -842,9 +859,9 @@ mod tests {
             asked,
             ["Clone into [TMP]/dotfiles? Press Enter, or type another folder:"]
         );
-        let calls = runner.invocations();
+        let calls = git_calls(&runner);
         assert_eq!(
-            runner.command_lines(),
+            git_lines(&runner),
             [format!(
                 "git clone -- git@github.com:me/dotfiles.git {}",
                 dir.display()
@@ -946,7 +963,7 @@ mod tests {
         let runner = FakeRunner::new();
         let (res, _, _) = run_with(tmp.path(), &dir, vec![true, false, false], &runner);
         res.unwrap();
-        assert_eq!(runner.command_lines(), Vec::<String>::new());
+        assert_eq!(git_lines(&runner), Vec::<String>::new());
         assert!(dir.join("domus.toml").is_file());
     }
 
