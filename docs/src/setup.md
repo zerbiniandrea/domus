@@ -1,30 +1,52 @@
-# Setting up
+# Install and set up
 
-## Use an existing config on a new machine
+## Install
 
-1. Clone the config: `git clone <your repo> ~/domus`.
-2. Run `domus init ~/domus`. This registers the folder as the config of this machine.
-3. Run `domus plan` to see the changes, then `domus apply`.
+```sh
+curl -LsSf https://github.com/zerbiniandrea/domus/releases/latest/download/domus-installer.sh | sh
+```
 
-The setup is complete when `domus plan` exits with 0.
+The installer puts the binary in `~/.local/bin`. To update, run it again. The [releases page](https://github.com/zerbiniandrea/domus/releases) has the binaries too.
+
+To build from source, you need Rust 1.100 or newer:
+
+```sh
+cargo install --git https://github.com/zerbiniandrea/domus --locked
+```
+
+The install is complete when `domus --version` prints a version.
 
 ## Start a new config
 
-1. Run `domus init ~/domus`, or `domus init` in an empty folder.
-2. Answer the questions. domus creates `domus.toml`, the `modules/` folder and, if you agree, an `AGENTS.md` for coding agents.
-3. Add a module: see [Modules](modules.md).
+This example tracks the kitty config of this machine.
+
+1. Run `domus init ~/domus`, and answer the questions. domus creates `domus.toml`, the `modules/` folder and, if you agree, an `AGENTS.md` for coding agents.
+2. Create `~/domus/modules/kitty/module.toml`:
+
+   ```toml
+   description = "Terminal"
+
+   [packages]
+   pacman = ["kitty"]
+
+   [files]
+   track = ["~/.config/kitty"]
+   ```
+
+   On a platform other than Arch, use its package source, for example `apt` or `brew`. See [Packages](packages.md#sources).
+3. Run `domus fetch ~/.config/kitty`. domus copies the live files into the module folder.
+4. Run `domus plan` to see the changes, then `domus apply`.
+5. Commit the folder to git.
+
+The setup is complete when `domus plan` exits with 0. For more modules, read [How domus works](concepts.md), then [Modules](modules.md).
 
 For Claude Code, add a `CLAUDE.md` that contains `@AGENTS.md`. [`domus init`](commands.md#domus-init) explains the questions and the `AGENTS.md` block.
 
-## How domus finds the config
+## Use the config on another machine
 
-There is no default folder, and no flag or variable names one. Each command uses the first match:
+1. Install domus. See [Install](#install).
+2. Clone the config: `git clone <your repo> ~/domus`.
+3. Run `domus init ~/domus`. This registers the folder as the config of this machine.
+4. Run `domus plan` to see the changes, then `domus apply`.
 
-1. The nearest folder with a `domus.toml`, from the current directory up, as git finds a repository.
-2. The folder that `domus init` registered in `~/.config/domus/config.toml`.
-
-If no rule matches, the command stops and asks you to run `domus init`.
-
-The state belongs to the machine, not to the config. If rule 1 finds a config other than the registered one, the commands that write (`apply`, `fetch`, `adopt` and `forget`) print a note that names both folders.
-
-If you install from a live ISO with `--root /mnt`, run `domus init` later on the installed system. The registration stores the path as you give it.
+The setup is complete when `domus plan` exits with 0.

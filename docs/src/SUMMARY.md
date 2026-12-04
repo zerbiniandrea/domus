@@ -2,19 +2,23 @@
 
 [Introduction](introduction.md)
 
-# Guide
+# Getting started
 
+- [Install and set up](setup.md)
 - [How domus works](concepts.md)
-- [Setting up](setup.md)
-- [Config layout](config.md)
+
+# Writing modules
+
 - [Modules](modules.md)
   - [Packages](packages.md)
   - [Tracked files](files.md)
   - [Units](units.md)
   - [Steps](steps.md)
 - [Multiple platforms](platforms.md)
+
+# Using domus
+
 - [Commands](commands.md)
-- [Leftovers](leftovers.md)
 - [Migrating from GNU stow](stow.md)
 
 # Background

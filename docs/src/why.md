@@ -86,7 +86,7 @@ The starting point. Nothing to learn, and the files stay editable. But symlinks 
 |---|---|
 | NixOS | One declared config, validated before anything runs, for every platform. |
 | chezmoi | Real files, not links. |
-| aconfmgr | Report what the config no longer covers ([leftovers](leftovers.md)). |
+| aconfmgr | Report what the config no longer covers ([leftovers](files.md#leftovers)). |
 | decman | Modules that combine packages, files, units and steps. |
 | stow and a script | Native packages, normal file formats, shell for setup. |
 

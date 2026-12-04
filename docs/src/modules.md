@@ -39,6 +39,26 @@ packages.flatpak = ["dev.noctalia.Shell"]
 | `[units]` | Units to enable. | [Units](units.md) |
 | `[steps]` | Commands to run at a phase. | [Steps](steps.md) |
 
+## Module folders
+
+The folder name is the module name.
+
+- Folders between `modules/` and the module only organize: `modules/desktop/kitty/` is the module `kitty`. Two modules with the same name are an error.
+- A module folder cannot contain another module folder.
+- domus skips hidden folders. It does not look for modules in `files/` or `units/` of a module, so a tracked file can have the name `module.toml`.
+
+A module folder holds:
+
+| Path | Content |
+|---|---|
+| `module.toml` | The declaration. |
+| `files/home/...` | Tracked copies of files under `~`: see [Tracked files](files.md). |
+| `files/root/...` | Tracked copies of files under `/`. |
+| `units/<scope>/...` | Unit files of the module: see [Units](units.md). |
+| other files | Step scripts, for example `session.sh`: see [Steps](steps.md). |
+
+An unknown key in `domus.toml` or `module.toml` is an error. A key of an older format gets an error that tells the new form.
+
 ## Keep modules self-contained
 
 List every package that a module needs, even if another module lists it too. domus installs a shared package once. Use `requires` only when a module needs the files, steps or setup of another module, for example a repository that the `prepare` step of the other module enables. Do not use `requires` to share packages.
@@ -60,7 +80,7 @@ The setting stays next to the description of the module, so the reason that it i
 
 - `domus plan` prints a `disabled: niri, alacritty` line, so that you do not forget the module.
 - An enabled module that requires a disabled module is an error.
-- The files that the module synced become [leftovers](leftovers.md).
+- The files that the module synced become [leftovers](files.md#leftovers).
 
 ## One file, one module
 

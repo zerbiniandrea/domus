@@ -218,11 +218,9 @@ fn replace_block(text: &str, block: &str) -> Option<String> {
 /// (docs/src/SUMMARY.md), in its order.
 pub const GUIDE: &str = concat!(
     "# domus reference\n\n",
-    include_str!("../../docs/src/concepts.md"),
-    "\n",
     include_str!("../../docs/src/setup.md"),
     "\n",
-    include_str!("../../docs/src/config.md"),
+    include_str!("../../docs/src/concepts.md"),
     "\n",
     include_str!("../../docs/src/modules.md"),
     "\n",
@@ -237,8 +235,6 @@ pub const GUIDE: &str = concat!(
     include_str!("../../docs/src/platforms.md"),
     "\n",
     include_str!("../../docs/src/commands.md"),
-    "\n",
-    include_str!("../../docs/src/leftovers.md"),
     "\n",
     include_str!("../../docs/src/stow.md"),
     "\n",

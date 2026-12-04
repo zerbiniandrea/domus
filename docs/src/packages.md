@@ -26,7 +26,15 @@ The packages phase installs in this order: the native manager, the AUR helper bu
 
 ## AUR
 
-`aur_helper` in [`domus.toml`](config.md#domustoml) names the command for AUR installs. If AUR packages are missing and the helper is not in `PATH`, `apply` builds the helper first:
+`aur_helper` in `domus.toml` names the command for AUR installs:
+
+```toml
+aur_helper = "paru"
+```
+
+The key is necessary when an enabled module lists AUR packages. It has no default. The command must accept pacman syntax (`-S --needed`), as paru, yay and pikaur do.
+
+If AUR packages are missing and the helper is not in `PATH`, `apply` builds the helper first:
 
 1. `sudo pacman -S --needed git base-devel`.
 2. `git clone https://aur.archlinux.org/<aur_helper>.git` in a temporary folder.

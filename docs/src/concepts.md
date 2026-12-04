@@ -2,6 +2,27 @@
 
 domus makes one machine match a folder of modules. The folder is the config, usually a git repository.
 
+## Layout
+
+```
+~/domus/
+├── domus.toml
+└── modules/
+    ├── kitty/
+    │   ├── module.toml
+    │   └── files/home/.config/kitty/kitty.conf
+    ├── earlyoom/
+    │   └── module.toml
+    └── backup/
+        ├── module.toml
+        ├── session.sh
+        └── units/user/
+            ├── backup@.service
+            └── backup@.timer
+```
+
+`domus.toml` marks the folder as a domus config. It holds the settings of the machine, for example `aur_helper` (see [Packages](packages.md#aur)), and it can be empty. Each folder under `modules/` with a `module.toml` is a module: see [Modules](modules.md#module-folders).
+
 ## Terms
 
 | Term | Meaning |
@@ -27,6 +48,6 @@ In each phase, the modules run in the order that [Modules](modules.md#order) des
 
 ## What domus changes
 
-domus only adds. It installs missing packages and never removes a package. It enables units and never disables a unit. It writes tracked files and never deletes a file on its own: a file that leaves the config becomes a [leftover](leftovers.md).
+domus only adds. It installs missing packages and never removes a package. It enables units and never disables a unit. It writes tracked files and never deletes a file on its own: a file that leaves the config becomes a [leftover](files.md#leftovers).
 
 Files are copies, not symlinks. You can edit the live file or the repository copy. A 3-way comparison against the state finds the side that changed, and domus refuses to overwrite a change on both sides. [Tracked files](files.md) gives the rules.

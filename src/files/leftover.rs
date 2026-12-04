@@ -1,5 +1,5 @@
 //! Leftovers: files domus synced once that no enabled module tracks anymore (the module
-//! was disabled or deleted, or the `track` entry removed). See docs/src/leftovers.md.
+//! was disabled or deleted, or the `track` entry removed). See docs/src/files.md, "Leftovers".
 
 use super::expand::kind_of;
 use super::privileged::escalation_for;

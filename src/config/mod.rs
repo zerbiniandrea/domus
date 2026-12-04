@@ -1,6 +1,6 @@
 //! Parse and validate `domus.toml` and every `module.toml` under `modules/`.
 //!
-//! See docs/src/config.md and docs/src/modules.md.
+//! See docs/src/concepts.md and docs/src/modules.md.
 
 mod raw;
 #[cfg(test)]

@@ -43,6 +43,19 @@ Logs go to stderr. `DOMUS_LOG` overrides the log level with a tracing filter. Ou
 
 The `AGENTS.md` contains a block between `<!-- domus:begin ... -->` and `<!-- domus:end -->`. It tells coding agents which commands only read, what to ask the user before they run a command, and to read `domus guide`. If you run `init` again, it replaces only the block. A file without both markers stays as it is.
 
+### How domus finds the config
+
+There is no default folder, and no flag or variable names one. Each command uses the first match:
+
+1. The nearest folder with a `domus.toml`, from the current directory up, as git finds a repository.
+2. The folder that `domus init` registered in `~/.config/domus/config.toml`.
+
+If no rule matches, the command stops and asks you to run `domus init`.
+
+The state belongs to the machine, not to the config. If rule 1 finds a config other than the registered one, the commands that write (`apply`, `fetch`, `adopt` and `forget`) print a note that names both folders.
+
+If you install from a live ISO with `--root /mnt`, run `domus init` later on the installed system. The registration stores the path as you give it.
+
 ## domus guide
 
 `domus guide` prints this guide for the installed version. It needs no config.
@@ -83,7 +96,7 @@ Files in sync and enabled units are not listed. `--diff` or `-v` adds unified di
 
 ## domus forget
 
-`domus forget <path>... [--delete]` removes [leftover](leftovers.md) files from the state. Paths work as for `fetch`, and a directory selects every leftover under it. A path that selects no leftover is an error, and then `forget` changes nothing.
+`domus forget <path>... [--delete]` removes [leftover](files.md#leftovers) files from the state. Paths work as for `fetch`, and a directory selects every leftover under it. A path that selects no leftover is an error, and then `forget` changes nothing.
 
 With `--delete`, `forget` also deletes each live file, but only if its content and mode are still as domus last synced them. If one file changed, `forget` deletes nothing. Emptied folders stay.
 
