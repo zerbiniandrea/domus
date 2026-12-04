@@ -281,6 +281,12 @@ mod tests {
         }
     }
 
+    /// `init` canonicalizes the config path, and on macOS the temp dir sits behind a
+    /// symlink (`/var` -> `/private/var`), so start from the canonical path.
+    fn tempdir() -> tempfile::TempDir {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+    }
+
     fn run(tmp: &Path, dir: &Path, answers: Vec<bool>) -> (Result<()>, Vec<String>, String) {
         let mut ask = Answers(answers, Vec::new());
         let mut out = Vec::new();
@@ -301,7 +307,7 @@ mod tests {
 
     #[test]
     fn creates_and_registers_a_new_config() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let dir = tmp.path().join("domus");
         let (res, asked, out) = run(tmp.path(), &dir, vec![true, true]);
         res.unwrap();
@@ -330,7 +336,7 @@ mod tests {
 
     #[test]
     fn declining_agents_md_skips_only_it() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let dir = tmp.path().join("domus");
         let (res, _, out) = run(tmp.path(), &dir, vec![true, false]);
         res.unwrap();
@@ -341,7 +347,7 @@ mod tests {
 
     #[test]
     fn an_agents_md_already_there_is_not_asked_about() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let dir = tmp.path().join("domus");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("AGENTS.md"), "# Mine\n").unwrap();
@@ -356,7 +362,7 @@ mod tests {
 
     #[test]
     fn declining_creates_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let dir = tmp.path().join("domus");
         let (res, _, _) = run(tmp.path(), &dir, vec![false]);
         assert_eq!(res.unwrap_err().to_string(), "aborted");
@@ -366,7 +372,7 @@ mod tests {
 
     #[test]
     fn an_existing_config_is_registered_untouched() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let dir = tmp.path().join("cloned");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("domus.toml"), "").unwrap();
@@ -383,7 +389,7 @@ mod tests {
 
     #[test]
     fn switching_configs_asks_first() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
         for d in [&a, &b] {
             fs::create_dir_all(d).unwrap();
@@ -405,7 +411,7 @@ mod tests {
 
     #[test]
     fn rerunning_refreshes_only_the_block() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let dir = tmp.path().join("domus");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("domus.toml"), "").unwrap();
@@ -434,7 +440,7 @@ mod tests {
 
     #[test]
     fn a_bad_registration_says_how_to_fix_it() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempdir();
         let path = registration_path(&target(tmp.path())).unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "config = \"rel\"\n").unwrap();
