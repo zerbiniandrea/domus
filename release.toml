@@ -4,3 +4,4 @@
 allow-branch = ["main"]
 pre-release-commit-message = "chore: release v{{version}}"
 tag-message = "domus v{{version}}"
+publish = false
