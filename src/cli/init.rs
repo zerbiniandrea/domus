@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::backend::{BackendError, Cmd, CommandRunner};
 use crate::config::{MODULES_DIR, PROFILE_FILE};
 use crate::files::home_in_root;
 use crate::model::Target;
@@ -61,8 +62,23 @@ pub struct InitInput<'a> {
     pub cwd: &'a Path,
     /// The folder given on the command line, relative to `cwd`; `None` offers `cwd`.
     pub dir: Option<&'a Path>,
-    /// Offer an `AGENTS.md` for a new config.
-    pub agents: bool,
+    /// What to do about a missing `AGENTS.md`.
+    pub agents: Agents,
+    /// Offer `git init` for a new config outside a git repository.
+    pub git: bool,
+    /// Runs `git`.
+    pub runner: &'a dyn CommandRunner,
+}
+
+/// `init`'s choice for a missing `AGENTS.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agents {
+    /// Ask, for a new config only.
+    Ask,
+    /// Add it without asking, also to an existing config (`--agents`).
+    Add,
+    /// Neither ask nor add (`--no-agents`).
+    Skip,
 }
 
 /// What [`init`] asks the user; `Ok(false)` declines.
@@ -130,6 +146,9 @@ pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Re
     let exists = dir.join(PROFILE_FILE).is_file();
 
     if exists {
+        if input.agents == Agents::Add && !dir.join(AGENTS_FILE).exists() {
+            write_new(&dir.join(AGENTS_FILE), AGENTS_BLOCK, out)?;
+        }
         refresh_agents_block(dir, out)?;
     } else {
         // Without a folder argument, choosing the folder was the confirmation.
@@ -142,10 +161,24 @@ pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Re
             bail!("aborted");
         }
         // Asked before anything is written, so declining leaves no half-made config.
-        let agents = input.agents
-            && !dir.join(AGENTS_FILE).exists()
-            && ask.ask("Add an AGENTS.md for coding agents working in it?", true)?;
+        let agents = !dir.join(AGENTS_FILE).exists()
+            && match input.agents {
+                Agents::Ask => {
+                    ask.ask("Add an AGENTS.md for coding agents working in it?", true)?
+                }
+                Agents::Add => true,
+                Agents::Skip => false,
+            };
+        // Not shown at all when the folder is already in a repository, as in a dotfiles
+        // repo that holds the config in a subfolder.
+        let git = input.git
+            && !in_git_repo(dir)
+            && git_available(input.runner)
+            && ask.ask("Set up a git repository in it (`git init`)?", true)?;
         create(dir, agents, out)?;
+        if git {
+            git_init(input.runner, dir, out)?;
+        }
     }
     // Registered symlink-free, as the lookup from a working directory sees it.
     let dir = &dir
@@ -235,6 +268,42 @@ fn create(dir: &Path, agents: bool, out: &mut dyn Write) -> Result<()> {
     refresh_agents_block(dir, out)
 }
 
+/// Whether `dir` or a folder above it has a `.git` (a folder, or a file in a worktree).
+fn in_git_repo(dir: &Path) -> bool {
+    dir.ancestors().any(|d| d.join(".git").exists())
+}
+
+/// On macOS, `/usr/bin/git` is a stub that opens the Command Line Tools installer when the
+/// tools are missing, so they must be there before domus runs it.
+fn git_available(runner: &dyn CommandRunner) -> bool {
+    if !runner.has_program("git") {
+        return false;
+    }
+    !cfg!(target_os = "macos")
+        || runner
+            .output(&Cmd::new("xcode-select").arg("-p"))
+            .is_ok_and(|o| o.status.success())
+}
+
+/// A failure only warns: the config is made, and `git init` can be run by hand.
+fn git_init(runner: &dyn CommandRunner, dir: &Path, out: &mut dyn Write) -> Result<()> {
+    let cmd = Cmd::new("git").args(["init", "--quiet"]).arg(dir);
+    let failure = match runner.output(&cmd) {
+        Ok(o) if o.status.success() => {
+            writeln!(out, "created a git repository in {}", dir.display())?;
+            return Ok(());
+        }
+        Ok(o) => BackendError::command_failed(cmd.to_string(), o.status, &o.stderr),
+        Err(e) => e,
+    };
+    writeln!(
+        out,
+        "warning: {failure}\nrun `git init` in {} yourself",
+        dir.display()
+    )?;
+    Ok(())
+}
+
 fn write_new(path: &Path, text: &str, out: &mut dyn Write) -> Result<()> {
     fs::write(path, text).with_context(|| format!("cannot write {}", path.display()))?;
     writeln!(out, "created {}", path.display())?;
@@ -301,6 +370,8 @@ pub const GUIDE: &str = concat!(
 mod tests {
     use super::*;
 
+    use crate::backend::{FakeRunner, Reply};
+
     #[test]
     fn guide_has_every_page_of_the_docs_site_in_order() {
         let summary = include_str!("../../docs/src/SUMMARY.md");
@@ -354,6 +425,21 @@ mod tests {
 
     /// `domus init <dir>`, run from `tmp`.
     fn run(tmp: &Path, dir: &Path, answers: Vec<bool>) -> (Result<()>, Vec<String>, String) {
+        run_with(tmp, dir, answers, &no_git())
+    }
+
+    /// No `git` on `PATH`, so the git question stays out of the tests about the rest.
+    fn no_git() -> FakeRunner {
+        FakeRunner::new().without_program("git")
+    }
+
+    /// `domus init <dir>`, run from `tmp`, with `runner` for git.
+    fn run_with(
+        tmp: &Path,
+        dir: &Path,
+        answers: Vec<bool>,
+        runner: &FakeRunner,
+    ) -> (Result<()>, Vec<String>, String) {
         run_in(
             tmp,
             tmp,
@@ -362,6 +448,7 @@ mod tests {
                 yes_no: answers,
                 ..Answers::default()
             },
+            runner,
         )
     }
 
@@ -369,7 +456,19 @@ mod tests {
         tmp: &Path,
         cwd: &Path,
         dir: Option<&Path>,
+        ask: Answers,
+        runner: &FakeRunner,
+    ) -> (Result<()>, Vec<String>, String) {
+        run_full(tmp, cwd, dir, ask, runner, Agents::Ask)
+    }
+
+    fn run_full(
+        tmp: &Path,
+        cwd: &Path,
+        dir: Option<&Path>,
         mut ask: Answers,
+        runner: &FakeRunner,
+        agents: Agents,
     ) -> (Result<()>, Vec<String>, String) {
         let mut out = Vec::new();
         let res = init(
@@ -377,7 +476,9 @@ mod tests {
                 target: &target(tmp),
                 cwd,
                 dir,
-                agents: true,
+                agents,
+                git: true,
+                runner,
             },
             &mut ask,
             &mut out,
@@ -417,6 +518,156 @@ mod tests {
         assert_eq!(registered(&target(tmp.path())).unwrap(), Some(dir.clone()));
         // The template is a valid, empty profile.
         crate::config::load(&dir, crate::model::Platform::Arch).unwrap();
+    }
+
+    const GIT_QUESTION: &str = "Set up a git repository in it (`git init`)?";
+
+    #[test]
+    fn a_new_config_outside_git_is_offered_git_init() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = FakeRunner::new();
+        let (res, asked, out) = run_with(tmp.path(), &dir, vec![true, false, true], &runner);
+        res.unwrap();
+        assert_eq!(asked.last().map(String::as_str), Some(GIT_QUESTION));
+        assert_eq!(
+            runner.command_lines(),
+            [format!("git init --quiet {}", dir.display())]
+        );
+        insta::assert_snapshot!(out, @r#"
+        created [TMP]/domus/modules/
+        created [TMP]/domus/domus.toml
+        created a git repository in [TMP]/domus
+        this machine's config is now [TMP]/domus
+        next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
+              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        "#);
+    }
+
+    #[test]
+    fn declining_git_runs_nothing() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = FakeRunner::new();
+        let (res, _, _) = run_with(tmp.path(), &dir, vec![true, false, false], &runner);
+        res.unwrap();
+        assert_eq!(runner.command_lines(), Vec::<String>::new());
+        assert!(dir.join("domus.toml").is_file());
+    }
+
+    #[test]
+    fn a_folder_inside_a_git_repository_is_not_asked_about_git() {
+        let tmp = tempdir();
+        fs::create_dir_all(tmp.path().join("dotfiles/.git")).unwrap();
+        let dir = tmp.path().join("dotfiles/domus");
+        let runner = FakeRunner::new();
+        let (res, asked, _) = run_with(tmp.path(), &dir, vec![true, false], &runner);
+        res.unwrap();
+        assert!(!asked.iter().any(|q| q == GIT_QUESTION), "{asked:?}");
+        assert_eq!(runner.command_lines(), Vec::<String>::new());
+        assert_eq!(runner.lookups(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn without_git_on_path_git_is_not_asked_about() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = no_git();
+        let (res, asked, _) = run_with(tmp.path(), &dir, vec![true, false], &runner);
+        res.unwrap();
+        assert!(!asked.iter().any(|q| q == GIT_QUESTION), "{asked:?}");
+        assert_eq!(runner.lookups(), ["git"]);
+    }
+
+    #[test]
+    fn a_failed_git_init_warns_and_still_registers() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = FakeRunner::new().with(
+            format!("git init --quiet {}", dir.display()),
+            Reply::exit(128, "", "fatal: boom\n"),
+        );
+        let (res, _, out) = run_with(tmp.path(), &dir, vec![true, false, true], &runner);
+        res.unwrap();
+        insta::assert_snapshot!(out, @r#"
+        created [TMP]/domus/modules/
+        created [TMP]/domus/domus.toml
+        warning: `git init --quiet [TMP]/domus` failed (exit code 128):
+        fatal: boom
+        run `git init` in [TMP]/domus yourself
+        this machine's config is now [TMP]/domus
+        next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
+              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        "#);
+    }
+
+    #[test]
+    fn an_existing_config_is_not_asked_about_git() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("cloned");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("domus.toml"), "").unwrap();
+        let runner = FakeRunner::new();
+        let (res, asked, _) = run_with(tmp.path(), &dir, vec![], &runner);
+        res.unwrap();
+        assert_eq!(asked, Vec::<String>::new());
+        assert_eq!(runner.lookups(), Vec::<String>::new());
+    }
+
+    /// `domus init <dir> --agents`, run from `tmp`.
+    fn run_agents(tmp: &Path, dir: &Path, answers: Vec<bool>) -> (Result<()>, Vec<String>, String) {
+        let ask = Answers {
+            yes_no: answers,
+            ..Answers::default()
+        };
+        run_full(tmp, tmp, Some(dir), ask, &no_git(), Agents::Add)
+    }
+
+    #[test]
+    fn agents_flag_adds_an_agents_md_to_an_existing_config() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("cloned");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("domus.toml"), "").unwrap();
+        let (res, asked, out) = run_agents(tmp.path(), &dir, vec![]);
+        res.unwrap();
+        assert_eq!(asked, Vec::<String>::new());
+        insta::assert_snapshot!(out, @r"
+        created [TMP]/cloned/AGENTS.md
+        this machine's config is now [TMP]/cloned
+        next: run `domus plan`
+        ");
+        assert_eq!(
+            fs::read_to_string(dir.join("AGENTS.md")).unwrap(),
+            AGENTS_BLOCK
+        );
+    }
+
+    #[test]
+    fn agents_flag_keeps_an_agents_md_without_the_block() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("cloned");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("domus.toml"), "").unwrap();
+        fs::write(dir.join("AGENTS.md"), "# mine\n").unwrap();
+        run_agents(tmp.path(), &dir, vec![]).0.unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("AGENTS.md")).unwrap(),
+            "# mine\n"
+        );
+    }
+
+    #[test]
+    fn agents_flag_on_a_new_config_does_not_ask() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let (res, asked, _) = run_agents(tmp.path(), &dir, vec![true]);
+        res.unwrap();
+        assert_eq!(
+            asked,
+            ["Create a domus config (domus.toml, modules/) in [TMP]/domus?"]
+        );
+        assert!(dir.join("AGENTS.md").is_file());
     }
 
     #[test]
@@ -469,6 +720,7 @@ mod tests {
                 lines: vec![""],
                 ..Answers::default()
             },
+            &no_git(),
         );
         res.unwrap();
         // Choosing the folder was the confirmation: only AGENTS.md is asked about.
@@ -503,6 +755,7 @@ mod tests {
                 lines: vec!["~/domus"],
                 ..Answers::default()
             },
+            &no_git(),
         );
         res.unwrap();
         insta::assert_snapshot!(out, @r#"
@@ -525,6 +778,7 @@ mod tests {
                 lines: vec!["configs/mine"],
                 ..Answers::default()
             },
+            &no_git(),
         );
         res.unwrap();
         assert!(home.join("configs/mine/domus.toml").is_file());
@@ -536,7 +790,7 @@ mod tests {
         let cwd = tmp.path().join("cloned");
         fs::create_dir_all(&cwd).unwrap();
         fs::write(cwd.join("domus.toml"), "").unwrap();
-        let (res, asked, out) = run_in(tmp.path(), &cwd, None, Answers::default());
+        let (res, asked, out) = run_in(tmp.path(), &cwd, None, Answers::default(), &no_git());
         res.unwrap();
         assert_eq!(asked, Vec::<String>::new());
         insta::assert_snapshot!(out, @r"

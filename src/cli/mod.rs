@@ -107,13 +107,20 @@ pub enum Command {
     Init {
         /// The config folder [default: the current directory]
         dir: Option<PathBuf>,
-        /// Do not ask: create the config and its AGENTS.md, switch from another registered
-        /// one
+        /// Do not ask: create the config, its AGENTS.md and git repository, switch from
+        /// another registered one
         #[arg(short, long)]
         yes: bool,
-        /// Do not offer an AGENTS.md (instructions for coding agents)
+        /// Add an AGENTS.md (instructions for coding agents) without asking, also to an
+        /// existing config
+        #[arg(long, conflicts_with = "no_agents")]
+        agents: bool,
+        /// Do not offer an AGENTS.md
         #[arg(long)]
         no_agents: bool,
+        /// Do not offer `git init` for a new config
+        #[arg(long)]
+        no_git: bool,
     },
     /// Print the reference for this version of domus
     Guide,
@@ -199,8 +206,26 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Init {
             dir,
             yes,
+            agents,
             no_agents,
-        } => return cmd_init(&target, &cwd, dir.as_deref(), *yes, *no_agents),
+            no_git,
+        } => {
+            return cmd_init(
+                &init::InitInput {
+                    target: &target,
+                    cwd: &cwd,
+                    dir: dir.as_deref(),
+                    agents: match (agents, no_agents) {
+                        (true, _) => init::Agents::Add,
+                        (_, true) => init::Agents::Skip,
+                        _ => init::Agents::Ask,
+                    },
+                    git: !no_git,
+                    runner: &ProcessRunner,
+                },
+                *yes,
+            );
+        }
         Command::Guide => {
             print!("{}", init::GUIDE);
             return Ok(Outcome::Clean);
@@ -288,23 +313,8 @@ fn locate(target: &Target, cwd: &Path) -> Result<(PathBuf, Option<String>)> {
     Ok((found, note))
 }
 
-fn cmd_init(
-    target: &Target,
-    cwd: &Path,
-    dir: Option<&Path>,
-    yes: bool,
-    no_agents: bool,
-) -> Result<Outcome> {
-    init::init(
-        &init::InitInput {
-            target,
-            cwd,
-            dir,
-            agents: !no_agents,
-        },
-        &mut TerminalAsk { yes },
-        &mut io::stdout().lock(),
-    )?;
+fn cmd_init(input: &init::InitInput<'_>, yes: bool) -> Result<Outcome> {
+    init::init(input, &mut TerminalAsk { yes }, &mut io::stdout().lock())?;
     Ok(Outcome::Clean)
 }
 

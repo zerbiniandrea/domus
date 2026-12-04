@@ -435,9 +435,9 @@ fn init_creates_registers_and_is_found_from_anywhere() {
     let env = Env::new();
     fs::create_dir_all(env.path("new")).unwrap();
     // stdin is not a terminal: the folder defaults to the current directory and the
-    // AGENTS.md question to yes, so nothing is asked.
+    // AGENTS.md question to yes, so nothing is asked. `--no-git` keeps the real git out.
     let out = env
-        .domus_in("new", &["init"])
+        .domus_in("new", &["init", "--no-git"])
         .assert()
         .success()
         .get_output()
@@ -452,6 +452,7 @@ fn init_creates_registers_and_is_found_from_anywhere() {
           (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
     "#);
     assert!(env.read("new/AGENTS.md").contains("`domus guide`"));
+    assert!(!env.path("new/.git").exists());
     // The registration lives in the target's home, never the real one.
     let reg = env.read("root/home/me/.config/domus/config.toml");
     assert!(reg.contains("/new\""), "{reg}");

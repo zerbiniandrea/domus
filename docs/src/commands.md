@@ -34,11 +34,12 @@ Logs go to stderr. `DOMUS_LOG` overrides the log level with a tracing filter. Ou
 
 ## domus init
 
-`domus init [<dir>] [--yes] [--no-agents]` makes a folder the config of this machine.
+`domus init [<dir>] [--yes] [--agents | --no-agents] [--no-git]` makes a folder the config of this machine.
 
 - Without `<dir>`, and when the current directory has no `domus.toml`, `init` says that it will use the current directory, and warns when that is your home folder. Press Enter to use it, or type another folder: a relative path starts from the current directory, and `~` is your home. The folder is created if it does not exist.
-- If the folder has a `domus.toml`, `init` creates nothing. This is the case for a cloned config.
-- Otherwise, `init` creates `domus.toml` and `modules/`. With `<dir>` it first asks to create them; without it, the folder you chose is the answer. It also asks to add an `AGENTS.md`. `--no-agents` skips that question.
+- If the folder has a `domus.toml`, `init` creates nothing. This is the case for a cloned config. `--agents` adds an `AGENTS.md` to it if it has none.
+- Otherwise, `init` creates `domus.toml` and `modules/`. With `<dir>` it first asks to create them; without it, the folder you chose is the answer. It also asks to add an `AGENTS.md`. `--agents` adds it without asking, and `--no-agents` skips it.
+- For a new config, `init` also asks to run `git init` in the folder. It does not ask when the folder or a folder above it is already a git repository, or when `git` is not installed. On macOS, `git` also needs the Command Line Tools (`xcode-select -p`). `--no-git` skips that question. `init` makes no commit and adds no remote. If `git init` fails, `init` prints a warning and goes on.
 - Then `init` registers the folder. If another folder is registered, it asks before it switches.
 - At the end, `init` prints what to do next: for a new config, to follow [Start a new config](setup.md#start-a-new-config); for an existing one, to run `domus plan`.
 - `--yes` answers yes to all questions and uses the current directory. Without a terminal, the current directory is used, a question with the default yes counts as yes, and the switch question is an error.

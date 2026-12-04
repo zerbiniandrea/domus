@@ -20,7 +20,7 @@ The install is complete when `domus --version` prints a version.
 
 This example tracks the kitty config of this machine.
 
-1. Run `domus init ~/domus`, and answer the questions. Without a folder, `init` offers the current directory and lets you type another. domus creates `domus.toml`, the `modules/` folder and, if you agree, an `AGENTS.md` for coding agents.
+1. Run `domus init ~/domus`, and answer the questions. Without a folder, `init` offers the current directory and lets you type another. domus creates `domus.toml`, the `modules/` folder and, if you agree, an `AGENTS.md` for coding agents and a git repository.
 2. Create `~/domus/modules/kitty/module.toml`:
 
    ```toml
@@ -36,7 +36,7 @@ This example tracks the kitty config of this machine.
    On a platform other than Arch, use its package source, for example `apt` or `brew`. See [Packages](packages.md#sources).
 3. Run `domus fetch ~/.config/kitty`. domus copies the live files into the module folder.
 4. Run `domus plan` to see the changes, then `domus apply`.
-5. Commit the folder to git.
+5. Commit the folder to git, and push it to a remote to use it on another machine.
 
 The setup is complete when `domus plan` exits with 0. For more modules, read [How domus works](concepts.md), then [Modules](modules.md).
 
