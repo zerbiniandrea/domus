@@ -162,12 +162,21 @@ fn module_section(o: &mut Out, config: &Config, module: &Module) {
         o.paint(Paint::Yellow, "disabled")
     } else if !module.runs_on(config.platform) {
         o.paint(Paint::Yellow, &format!("not on {}", config.platform))
+    } else if !module.runs_on_machine(config.machine.as_deref()) {
+        let this = config
+            .machine
+            .as_deref()
+            .unwrap_or("this machine (no name)");
+        o.paint(Paint::Yellow, &format!("not on {this}"))
     } else {
         "enabled".to_owned()
     };
     field(o, "status", &status);
     if let Some(platforms) = &module.platforms {
         field(o, "platforms", &join(platforms, ToString::to_string));
+    }
+    if let Some(machines) = &module.machines {
+        field(o, "machines", &join(machines, ToString::to_string));
     }
 
     let value = layered(

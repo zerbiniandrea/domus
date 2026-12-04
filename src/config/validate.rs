@@ -333,6 +333,7 @@ pub(super) fn module(
         description,
         disabled,
         platforms,
+        machines,
         platform,
         requires,
         after,
@@ -351,6 +352,7 @@ pub(super) fn module(
     if let Some(list) = &platforms {
         check_platforms_list(&ctx, list)?;
     }
+    let machines = machines.map(|list| machines_list(&ctx, list)).transpose()?;
 
     let top = RawBlock {
         requires,
@@ -393,6 +395,7 @@ pub(super) fn module(
     Ok(Module {
         disabled,
         platforms,
+        machines,
         requires,
         after,
         packages,
@@ -406,6 +409,36 @@ pub(super) fn module(
         name,
         dir,
     })
+}
+
+/// `machines` must be non-empty, without repeats, and hold short hostnames: letters,
+/// digits and `-`. Returned in lowercase, as hostnames ignore case.
+fn machines_list(ctx: &Ctx<'_>, list: Vec<String>) -> Result<Vec<String>, ConfigError> {
+    if list.is_empty() {
+        return Err(ctx.invalid(
+            "machines",
+            "must not be empty: remove it to run the module on every machine",
+        ));
+    }
+    let mut names: Vec<String> = Vec::with_capacity(list.len());
+    for (i, name) in list.into_iter().enumerate() {
+        let key = format!("machines[{i}]");
+        if !crate::machine::is_name(&name) {
+            return Err(ctx.invalid(
+                key,
+                format!(
+                    "{name:?} is not a machine name: use the short hostname (letters, digits \
+                     and `-`, without the domain), e.g. \"laptop\""
+                ),
+            ));
+        }
+        let name = name.to_ascii_lowercase();
+        if names.contains(&name) {
+            return Err(ctx.invalid(key, format!("\"{name}\" is listed twice")));
+        }
+        names.push(name);
+    }
+    Ok(names)
 }
 
 /// `platforms` must be non-empty, without repeats (unknown names fail to parse).

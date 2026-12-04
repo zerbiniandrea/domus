@@ -134,6 +134,7 @@ mod tests {
             unit_files: vec![],
             disabled: false,
             platforms: None,
+            machines: None,
             declared: crate::model::Declared::default(),
             steps: BTreeMap::new(),
         }

@@ -1,0 +1,4 @@
+description = "Desktop GPU"
+machines = ["desktop"]
+[packages]
+pacman = ["nvidia-open"]

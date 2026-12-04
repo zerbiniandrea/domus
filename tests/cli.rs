@@ -151,6 +151,37 @@ fn plan_on_debian_uses_the_debian_block() {
 }
 
 #[test]
+fn modules_for_other_machines_are_listed_not_applied() {
+    let env = Env::standard();
+    env.write(
+        "cfg/modules/kitty/module.toml",
+        "description = \"Terminal\"\nmachines = [\"laptop\"]\n[files]\ntrack = [\"~/.config/kitty\"]\n",
+    );
+    // The hostname inside --root names the machine; the domain is dropped. Module `base`
+    // tracks it: same content on both sides, so the plan lists only kitty.
+    for path in [
+        "root/etc/hostname",
+        "cfg/modules/base/files/root/etc/hostname",
+    ] {
+        env.write(path, "Desktop.home.lan\n");
+    }
+    insta::assert_snapshot!(env.stdout(&["plan"], 0), @r"
+    other machines: kitty (this is desktop)
+    Nothing to do.
+    ");
+    insta::assert_snapshot!(env.stdout(&["--machine", "LAPTOP", "plan"], 2), @r"
+    files
+      + ~/.config/kitty/kitty.conf (kitty): new, mode 644
+
+    Plan: write 1 file.
+    ");
+    env.domus(&["--machine", "my.laptop", "plan"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("is not a machine name"));
+}
+
+#[test]
 fn plan_does_not_write() {
     let env = Env::standard();
     env.domus(&["plan"]).assert().code(2);

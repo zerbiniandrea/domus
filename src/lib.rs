@@ -10,6 +10,7 @@ pub mod cli;
 pub mod config;
 pub mod files;
 pub mod graph;
+pub mod machine;
 pub mod model;
 pub mod plan;
 pub mod platform;

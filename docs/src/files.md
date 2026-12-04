@@ -46,7 +46,7 @@ The state is in `~/.local/state/domus/state.json`. It holds the base hash of eac
 
 ## Leftovers
 
-A leftover is a file that domus synced and that no enabled module tracks now. The module was disabled or deleted, runs only on other platforms, or lost the `track` entry.
+A leftover is a file that domus synced and that no enabled module tracks now. The module was disabled or deleted, runs only on other platforms or machines, or lost the `track` entry.
 
 domus never deletes a leftover on its own. While the file exists, `plan` and `status` list it, and `status` exits with 2. To clear a leftover, do one of these:
 

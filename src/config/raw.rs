@@ -29,6 +29,7 @@ pub(super) struct RawModule {
     #[serde(default)]
     pub(super) disabled: bool,
     pub(super) platforms: Option<Vec<Platform>>,
+    pub(super) machines: Option<Vec<String>>,
     #[serde(default)]
     pub(super) platform: RawPlatforms,
     #[serde(default)]

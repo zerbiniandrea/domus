@@ -1412,3 +1412,93 @@ fn duplicate_platform_table_gets_a_hint() {
         "{err}"
     );
 }
+
+#[test]
+fn machines_are_short_lowercase_hostnames() {
+    let tmp = single("description = \"x\"\nmachines = [\"Desktop\", \"laptop\"]\n");
+    let config = load(tmp.path(), Platform::Arch).unwrap();
+    let m = &config.modules[&ModuleName("m".into())];
+    assert_eq!(
+        m.machines.as_deref(),
+        Some(&["desktop".to_owned(), "laptop".to_owned()][..])
+    );
+    assert!(m.runs_on_machine(Some("laptop")));
+    assert!(!m.runs_on_machine(Some("server")));
+    assert!(!m.runs_on_machine(None));
+}
+
+#[test]
+fn machines_list_errors() {
+    let tmp = single("description = \"x\"\nmachines = []\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `machines`: must not be empty: remove it to run the module on every machine");
+    let tmp = single("description = \"x\"\nmachines = [\"desk.home.lan\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `machines[0]`: "desk.home.lan" is not a machine name: use the short hostname (letters, digits and `-`, without the domain), e.g. "laptop""#);
+    let tmp = single("description = \"x\"\nmachines = [\"desk\", \"DESK\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `machines[1]`: "desk" is listed twice"#);
+}
+
+#[test]
+fn only_modules_of_this_machine_are_applied() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/all/module.toml", "description = \"x\"\n"),
+        (
+            "modules/nvidia/module.toml",
+            "description = \"x\"\nmachines = [\"desktop\"]\n",
+        ),
+    ]);
+    let mut config = load(tmp.path(), Platform::Arch).unwrap();
+    let nvidia = ModuleName("nvidia".into());
+    config.machine = Some("desktop".into());
+    assert!(config.is_applied(&nvidia));
+    assert_eq!(config.other_machines().count(), 0);
+    config.machine = Some("laptop".into());
+    assert!(!config.is_applied(&nvidia));
+    assert_eq!(config.other_machines().collect::<Vec<_>>(), [&nvidia]);
+    config.machine = None;
+    assert!(!config.is_applied(&nvidia));
+    assert!(config.is_applied(&ModuleName("all".into())));
+}
+
+#[test]
+fn requires_stays_within_the_required_machines() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\nmachines = [\"desktop\"]\nrequires = [\"gpu\"]\n",
+        ),
+        (
+            "modules/gpu/module.toml",
+            "description = \"x\"\nmachines = [\"desktop\", \"server\"]\n",
+        ),
+    ]);
+    load(tmp.path(), Platform::Arch).unwrap();
+    fs::write(
+        tmp.path().join("modules/a/module.toml"),
+        "description = \"x\"\nrequires = [\"gpu\"]\n",
+    )
+    .unwrap();
+    insta::assert_snapshot!(load_err(&tmp), @r#"module `a` requires `gpu`, which runs only on some machines (machines = ["desktop", "server"]): give `a` a `machines` list within those"#);
+}
+
+#[test]
+fn modules_of_different_machines_may_track_the_same_file() {
+    let module = |machines: &str| {
+        format!(
+            "description = \"x\"\nmachines = {machines}\n[files]\ntrack = [\"~/.config/hypr/monitors.conf\"]\n"
+        )
+    };
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        ("modules/desk/module.toml", &module("[\"desktop\"]")),
+        ("modules/lap/module.toml", &module("[\"laptop\"]")),
+    ]);
+    load(tmp.path(), Platform::Arch).unwrap();
+    fs::write(
+        tmp.path().join("modules/lap/module.toml"),
+        module("[\"laptop\", \"desktop\"]"),
+    )
+    .unwrap();
+    assert!(load_err(&tmp).contains("a file can belong to one module only"));
+}

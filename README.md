@@ -73,6 +73,7 @@ For a complete config, see [zerbiniandrea/dotfiles](https://github.com/zerbinian
   overwrites a conflict.
 - **One repo, every machine.** `[platform.debian]` or `[platform.macos]` blocks add what
   differs; domus detects where it runs. [More](https://zerbiniandrea.github.io/domus/platforms.html)
+  `machines = ["desktop"]` keeps a module to the machines it is for. [More](https://zerbiniandrea.github.io/domus/modules.html#several-machines)
 - **Plan before apply.** `domus plan` shows exactly what would change, with diffs.
 - **Services included.** Enable systemd units or launchd jobs, or ship your own.
 - **Self-contained modules.** Disable a module and `domus status` lists what it left

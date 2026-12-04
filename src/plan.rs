@@ -76,6 +76,10 @@ pub struct Plan {
     /// Enabled modules whose `platforms` leave this platform out, by name: not applied,
     /// listed like the disabled ones.
     pub other_platforms: Vec<ModuleName>,
+    /// Enabled modules of this platform whose `machines` leave this machine out, by name.
+    pub other_machines: Vec<ModuleName>,
+    /// This machine's name, shown next to [`Plan::other_machines`].
+    pub machine: Option<String>,
 }
 
 /// Missing packages from one source.
@@ -399,6 +403,8 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         session: plan_steps(&modules, Phase::Session, input.target, &step_ctx),
         disabled: input.config.disabled().cloned().collect(),
         other_platforms: input.config.other_platforms().cloned().collect(),
+        other_machines: input.config.other_machines().cloned().collect(),
+        machine: input.config.machine.clone(),
     })
 }
 
@@ -701,6 +707,7 @@ pub(crate) mod testutil {
                 dir: tmp.path().join("cfg"),
                 profile: Profile::default(),
                 platform: crate::model::Platform::Arch,
+                machine: None,
                 modules: BTreeMap::new(),
             };
             Self { tmp, config }
@@ -736,6 +743,7 @@ pub(crate) mod testutil {
                 unit_files: Vec::new(),
                 disabled: false,
                 platforms: None,
+                machines: None,
                 declared: crate::model::Declared::default(),
                 steps: BTreeMap::new(),
             })

@@ -1,0 +1,5 @@
+module nvidia: Desktop GPU
+  folder       modules/nvidia
+  status       not on laptop
+  machines     desktop
+  packages     nvidia-open

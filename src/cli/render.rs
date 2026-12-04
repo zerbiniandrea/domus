@@ -185,6 +185,18 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
             o.line(&text);
         }
     }
+    if !plan.other_machines.is_empty() {
+        let this = plan.machine.as_ref().map_or_else(
+            || "this machine has no name: set its hostname or pass --machine".to_owned(),
+            |m| format!("this is {m}"),
+        );
+        let text = format!(
+            "other machines: {} ({this})",
+            join_display(plan.other_machines.iter())
+        );
+        let text = o.paint(Paint::Dim, &text);
+        o.line(&text);
+    }
     let text = summary_line(&summary);
     o.line(&text);
     o.buf
@@ -593,6 +605,24 @@ mod tests {
             "{:?}",
             plan(&p, colored)
         );
+    }
+
+    #[test]
+    fn other_machines_line() {
+        let mut p = Plan {
+            other_machines: vec![crate::model::ModuleName("nvidia".into())],
+            machine: Some("laptop".into()),
+            ..Plan::default()
+        };
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        other machines: nvidia (this is laptop)
+        Nothing to do.
+        ");
+        p.machine = None;
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        other machines: nvidia (this machine has no name: set its hostname or pass --machine)
+        Nothing to do.
+        ");
     }
 
     #[test]

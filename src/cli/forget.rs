@@ -100,6 +100,7 @@ mod tests {
             description: "test".into(),
             disabled: false,
             platforms: None,
+            machines: None,
             declared: Declared::default(),
             requires: Vec::new(),
             after: Vec::new(),

@@ -165,6 +165,19 @@ pub enum ConfigError {
         /// The required module's `platforms`.
         platforms: Vec<Platform>,
     },
+    /// A module requires a module that runs only on some machines, and may itself run on
+    /// others.
+    #[error(
+        "module `{module}` requires `{required}`, which runs only on some machines \
+         (machines = {}): give `{module}` a `machines` list within those",
+        fmt_machines(machines)
+    )]
+    RequiresOtherMachine {
+        module: ModuleName,
+        required: ModuleName,
+        /// The required module's `machines`.
+        machines: Vec<String>,
+    },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -187,6 +200,12 @@ pub struct Claim {
 }
 
 /// ` (it listed `a`, `b`)`, or nothing when no names are known.
+/// `["desktop", "laptop"]`, as written in `machines`.
+fn fmt_machines(list: &[String]) -> String {
+    let names: Vec<String> = list.iter().map(|m| format!("\"{m}\"")).collect();
+    format!("[{}]", names.join(", "))
+}
+
 fn fmt_listed(names: &[String]) -> String {
     if names.is_empty() {
         String::new()
@@ -258,6 +277,7 @@ pub fn load(dir: &Path, platform: Platform) -> Result<Config, ConfigError> {
         dir,
         profile,
         platform,
+        machine: None,
         modules,
     })
 }
@@ -431,6 +451,7 @@ fn check_requires(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigEr
         }
         for platform in module.targets() {
             let effective = module.declared.effective(platform);
+            check_requires_machines(module, &effective.requires, modules)?;
             for target in &effective.requires {
                 let required = &modules[target];
                 if !required.runs_on(platform) {
@@ -442,6 +463,32 @@ fn check_requires(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigEr
                     });
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// A module that requires another must run only on machines where the other runs.
+fn check_requires_machines(
+    module: &Module,
+    requires: &[ModuleName],
+    modules: &BTreeMap<ModuleName, Module>,
+) -> Result<(), ConfigError> {
+    for target in requires {
+        let required = &modules[target];
+        let Some(theirs) = &required.machines else {
+            continue;
+        };
+        let covered = module
+            .machines
+            .as_ref()
+            .is_some_and(|ours| ours.iter().all(|m| theirs.contains(m)));
+        if !covered {
+            return Err(ConfigError::RequiresOtherMachine {
+                module: module.name.clone(),
+                required: target.clone(),
+                machines: theirs.clone(),
+            });
         }
     }
     Ok(())
@@ -520,7 +567,10 @@ fn check_overlaps_on(
     };
     for (i, a) in claims.iter().enumerate() {
         for b in &claims[i + 1..] {
-            if a.1.module != b.1.module && (covers(a, &b.1) || covers(b, &a.1)) {
+            if a.1.module != b.1.module
+                && modules[&a.1.module].shares_a_machine(&modules[&b.1.module])
+                && (covers(a, &b.1) || covers(b, &a.1))
+            {
                 return Err(ConfigError::Overlap {
                     first: Box::new(a.1.clone()),
                     second: Box::new(b.1.clone()),

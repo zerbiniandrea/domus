@@ -35,6 +35,10 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "DIR", default_value = "/")]
     pub root: PathBuf,
 
+    /// This machine's name, for modules with `machines` (default: the short hostname)
+    #[arg(long, global = true, value_name = "NAME")]
+    pub machine: Option<String>,
+
     /// More output: diffs and info logs (-v), debug logs (-vv), trace logs (-vvv)
     #[arg(short, long, global = true, action = ArgAction::Count)]
     pub verbose: u8,
@@ -239,7 +243,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         }
         _ => {}
     }
-    let ws = Workspace::load(target, &cwd)?;
+    let ws = Workspace::load(target, &cwd, cli.machine.as_deref())?;
     if let Some(note) = ws.note.as_ref().filter(|_| cli.command.writes()) {
         eprintln!("note: {note}");
     }
@@ -386,11 +390,11 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn load(mut target: Target, cwd: &Path) -> Result<Self> {
+    fn load(mut target: Target, cwd: &Path, machine: Option<&str>) -> Result<Self> {
         let platform = crate::platform::detect(&target.root)?;
         let (config_dir, note) = locate(&target, cwd)?;
         let registration = init::registration_path(&target)?;
-        let config = crate::config::load(&config_dir, platform).map_err(|err| match err {
+        let mut config = crate::config::load(&config_dir, platform).map_err(|err| match err {
             ConfigError::NoConfig { .. } => anyhow!(
                 "{err}: it is this machine's registered config ({}): clone your config back \
                  there, or run `domus init` in the folder it moved to",
@@ -398,6 +402,14 @@ impl Workspace {
             ),
             err => err.into(),
         })?;
+        config.machine = match machine {
+            Some(name) if crate::machine::is_name(name) => Some(name.to_ascii_lowercase()),
+            Some(name) => bail!(
+                "--machine {name:?} is not a machine name: use the short hostname (letters, \
+                 digits and `-`, without the domain)"
+            ),
+            None => crate::machine::detect(&target, &ProcessRunner),
+        };
         let order = crate::graph::resolve(&config)?;
         if let Some(sudo) = &config.profile.sudo {
             target.sudo.clone_from(sudo);

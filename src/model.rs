@@ -391,6 +391,9 @@ pub struct Module {
     pub disabled: bool,
     /// `platforms` in module.toml: the module is applied only there. `None`: everywhere.
     pub platforms: Option<Vec<Platform>>,
+    /// `machines` in module.toml, lowercase: the module is applied only on the machines
+    /// with these names. `None`: on every machine.
+    pub machines: Option<Vec<String>>,
     /// The module as written, for every platform.
     pub declared: Declared,
     pub requires: Vec<ModuleName>,
@@ -428,6 +431,9 @@ pub struct Config {
     pub profile: Profile,
     /// The platform the modules' effective fields are for: the detected one.
     pub platform: Platform,
+    /// The name of this machine (`--machine`, else the short hostname, lowercase); `None`
+    /// when unknown, and then modules with `machines` are not applied.
+    pub machine: Option<String>,
     pub modules: BTreeMap<ModuleName, Module>,
 }
 
@@ -444,6 +450,21 @@ impl Module {
             .is_none_or(|list| list.contains(&platform))
     }
 
+    /// Whether `machines` (unset: every machine) includes `machine`.
+    pub fn runs_on_machine(&self, machine: Option<&str>) -> bool {
+        self.machines
+            .as_ref()
+            .is_none_or(|list| machine.is_some_and(|m| list.iter().any(|x| x == m)))
+    }
+
+    /// Whether some machine runs both modules, as far as `machines` says.
+    pub fn shares_a_machine(&self, other: &Self) -> bool {
+        match (&self.machines, &other.machines) {
+            (Some(a), Some(b)) => a.iter().any(|m| b.contains(m)),
+            _ => true,
+        }
+    }
+
     /// The platforms the module runs on, in [`Platform::ALL`] order.
     pub fn targets(&self) -> impl Iterator<Item = Platform> + '_ {
         Platform::ALL.into_iter().filter(|p| self.runs_on(*p))
@@ -456,11 +477,11 @@ impl Config {
         self.modules.get(name).is_some_and(|m| m.disabled)
     }
 
-    /// Whether module `name` exists, is not disabled and runs on this platform.
+    /// Whether module `name` exists, is not disabled and runs on this platform and machine.
     pub fn is_applied(&self, name: &ModuleName) -> bool {
-        self.modules
-            .get(name)
-            .is_some_and(|m| !m.disabled && m.runs_on(self.platform))
+        self.modules.get(name).is_some_and(|m| {
+            !m.disabled && m.runs_on(self.platform) && m.runs_on_machine(self.machine.as_deref())
+        })
     }
 
     /// The disabled modules, by name.
@@ -477,6 +498,19 @@ impl Config {
         self.modules
             .values()
             .filter(|m| !m.disabled && !m.runs_on(self.platform))
+            .map(|m| &m.name)
+    }
+
+    /// The modules skipped because `machines` leaves this machine out (disabled ones and
+    /// those of other platforms excluded: they are listed as such), by name.
+    pub fn other_machines(&self) -> impl Iterator<Item = &ModuleName> {
+        self.modules
+            .values()
+            .filter(|m| {
+                !m.disabled
+                    && m.runs_on(self.platform)
+                    && !m.runs_on_machine(self.machine.as_deref())
+            })
             .map(|m| &m.name)
     }
 }

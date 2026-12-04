@@ -21,6 +21,7 @@ The usual loop: edit a file in place, `domus status` shows it as live-changed, `
 | Flag | Effect |
 |---|---|
 | `--root <dir>` | Applies to another root, for example `/mnt` from an install ISO. The default is `/`. The home folder is `$HOME` inside that root. macOS supports only `/`. |
+| `--machine <name>` | The name of this machine, for modules with [`machines`](modules.md#several-machines). The default is the short hostname. |
 | `-v` | Shows diffs and info logs. `-vv` shows debug logs and `-vvv` trace logs. |
 
 Logs go to stderr. `DOMUS_LOG` overrides the log level with a tracing filter. Output has colors only when stdout is a terminal and `NO_COLOR` is not set.
@@ -73,7 +74,7 @@ If you install from a live ISO with `--root /mnt`, run `domus init` later on the
 - steps that will run or are skipped, with the reason
 - reloads, restarts and units to enable
 
-Files in sync and enabled units are not listed. `--diff` or `-v` adds unified diffs. A line before the summary names the disabled modules, and a line after it names the modules for other platforms.
+Files in sync and enabled units are not listed. `--diff` or `-v` adds unified diffs. A line before the summary names the disabled modules, and lines after it name the modules for other platforms and for other machines.
 
 `plan` exits with 2 if there are packages to install, files to write, units to enable, conflicts or an AUR helper to build. Steps, live-changed files and leftover files do not count, because `apply` does not change them or runs them every time.
 

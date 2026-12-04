@@ -186,6 +186,7 @@ mod tests {
             dir: PathBuf::from("/config"),
             profile: Profile::default(),
             platform: crate::model::Platform::Arch,
+            machine: None,
             modules: modules
                 .iter()
                 .map(|(n, requires, after)| {
@@ -202,6 +203,7 @@ mod tests {
                         unit_files: Vec::new(),
                         disabled: disabled.contains(n),
                         platforms: None,
+                        machines: None,
                         declared: crate::model::Declared::default(),
                         steps: BTreeMap::new(),
                     };

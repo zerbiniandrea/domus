@@ -1,0 +1,6 @@
+# `why` on a module whose `machines` leave this machine (the hostname inside --root) out.
+args = "--root ../root why nvidia"
+status.code = 0
+env.inherit = false
+fs.cwd = "why-other-machine.in/cfg"
+fs.sandbox = true
