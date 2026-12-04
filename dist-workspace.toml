@@ -17,3 +17,8 @@ install-path = "~/.local/bin"
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+
+# The Intel macOS runner image lags behind on Rust (rustc 1.98 in Dec 2026, below our
+# rust-version), so cross-compile the x86_64 binary on the up-to-date arm64 runner.
+[dist.github-custom-runners]
+x86_64-apple-darwin = "macos-15"
