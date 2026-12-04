@@ -29,7 +29,7 @@ jobs:
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
   test:
-    runs-on: ubuntu-latest   # Linux-only tool
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -37,6 +37,18 @@ jobs:
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-nextest }
       - run: cargo nextest run --locked --all-features --no-tests=pass
+
+  # The CLI tests run against a temp --root, which macOS rejects (it only targets the
+  # running system), so macOS runs the unit tests only.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-nextest }
+      - run: cargo nextest run --locked --all-features --lib
 
   deny:
     runs-on: ubuntu-latest
