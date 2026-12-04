@@ -434,19 +434,23 @@ fn expansion_warnings_are_shown_once() {
 fn init_creates_registers_and_is_found_from_anywhere() {
     let env = Env::new();
     fs::create_dir_all(env.path("new")).unwrap();
-    // stdin is not a terminal: both questions default to yes, so none is asked.
+    // stdin is not a terminal: the folder defaults to the current directory and the
+    // AGENTS.md question to yes, so nothing is asked.
     let out = env
         .domus_in("new", &["init"])
         .assert()
         .success()
         .get_output()
         .clone();
-    insta::assert_snapshot!(env.filter(&String::from_utf8(out.stdout).unwrap()), @r"
+    insta::assert_snapshot!(env.filter(&String::from_utf8(out.stdout).unwrap()), @r#"
+    domus will set up a config in [TMP]/new (the current directory).
+    created [TMP]/new/modules/
     created [TMP]/new/domus.toml
     created [TMP]/new/AGENTS.md
     this machine's config is now [TMP]/new
-    next: add a module under modules/ (`domus guide` explains how), then run `domus plan`
-    ");
+    next: follow "Start a new config" in `domus guide`
+          (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+    "#);
     assert!(env.read("new/AGENTS.md").contains("`domus guide`"));
     // The registration lives in the target's home, never the real one.
     let reg = env.read("root/home/me/.config/domus/config.toml");

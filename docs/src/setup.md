@@ -20,7 +20,7 @@ The install is complete when `domus --version` prints a version.
 
 This example tracks the kitty config of this machine.
 
-1. Run `domus init ~/domus`, and answer the questions. domus creates `domus.toml`, the `modules/` folder and, if you agree, an `AGENTS.md` for coding agents.
+1. Run `domus init ~/domus`, and answer the questions. Without a folder, `init` offers the current directory and lets you type another. domus creates `domus.toml`, the `modules/` folder and, if you agree, an `AGENTS.md` for coding agents.
 2. Create `~/domus/modules/kitty/module.toml`:
 
    ```toml

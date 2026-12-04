@@ -295,11 +295,11 @@ fn cmd_init(
     yes: bool,
     no_agents: bool,
 ) -> Result<Outcome> {
-    let dir = dir.map_or_else(|| cwd.to_path_buf(), |d| cwd.join(d));
     init::init(
         &init::InitInput {
             target,
-            dir: &dir,
+            cwd,
+            dir,
             agents: !no_agents,
         },
         &mut TerminalAsk { yes },
@@ -326,18 +326,31 @@ impl init::Ask for TerminalAsk {
             bail!("{question}\nstdin is not a terminal; pass --yes to answer yes");
         }
         let hint = if default { "[Y/n]" } else { "[y/N]" };
-        print!("{question} {hint} ");
-        io::stdout().flush().context("cannot write output")?;
-        let mut answer = String::new();
-        io::stdin()
-            .lock()
-            .read_line(&mut answer)
-            .context("cannot read the answer")?;
+        let answer = read_answer(&format!("{question} {hint} "))?;
         Ok(match answer.trim().to_ascii_lowercase().as_str() {
             "" => default,
             a => matches!(a, "y" | "yes"),
         })
     }
+
+    fn line(&mut self, prompt: &str) -> Result<String> {
+        // Like a question's default: `--yes` and no terminal take the empty answer.
+        if self.yes || !io::stdin().is_terminal() {
+            return Ok(String::new());
+        }
+        read_answer(&format!("{prompt} "))
+    }
+}
+
+fn read_answer(prompt: &str) -> Result<String> {
+    print!("{prompt}");
+    io::stdout().flush().context("cannot write output")?;
+    let mut answer = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .context("cannot read the answer")?;
+    Ok(answer)
 }
 
 /// Everything loaded before a command runs.

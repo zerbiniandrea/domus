@@ -17,6 +17,9 @@ use crate::model::Target;
 pub const REGISTRATION: &str = ".config/domus/config.toml";
 
 const AGENTS_FILE: &str = "AGENTS.md";
+/// The guide section the `next:` line points to, also on the docs site.
+const START_SECTION: &str = "Start a new config";
+const START_URL: &str = "https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config";
 const BLOCK_BEGIN: &str = "<!-- domus:begin";
 const BLOCK_END: &str = "<!-- domus:end -->";
 
@@ -54,8 +57,10 @@ machine (packages, config files, services, setup steps) and domus makes the mach
 pub struct InitInput<'a> {
     /// Where domus operates; the registration lives under its home.
     pub target: &'a Target,
-    /// The folder to set up, absolute.
-    pub dir: &'a Path,
+    /// The working directory, absolute.
+    pub cwd: &'a Path,
+    /// The folder given on the command line, relative to `cwd`; `None` offers `cwd`.
+    pub dir: Option<&'a Path>,
     /// Offer an `AGENTS.md` for a new config.
     pub agents: bool,
 }
@@ -63,6 +68,8 @@ pub struct InitInput<'a> {
 /// What [`init`] asks the user; `Ok(false)` declines.
 pub trait Ask {
     fn ask(&mut self, question: &str, default: bool) -> Result<bool>;
+    /// One line of free text; empty takes the default the prompt names.
+    fn line(&mut self, prompt: &str) -> Result<String>;
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -111,18 +118,27 @@ fn register(target: &Target, dir: &Path) -> Result<()> {
     fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// Sets up `input.dir` as this machine's config: creates it when it has no `domus.toml`,
-/// then registers it.
+/// Sets up the chosen folder as this machine's config: creates it when it has no
+/// `domus.toml`, then registers it.
 pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<()> {
-    let dir = input.dir;
-    let shown = dir.display();
     let previous = registered(input.target)?;
+    let dir = &match input.dir {
+        Some(dir) => input.cwd.join(dir),
+        None => choose_dir(input, ask, out)?,
+    };
+    let shown = dir.display();
     let exists = dir.join(PROFILE_FILE).is_file();
 
     if exists {
         refresh_agents_block(dir, out)?;
     } else {
-        if !ask.ask(&format!("Create a domus config in {shown}?"), true)? {
+        // Without a folder argument, choosing the folder was the confirmation.
+        if input.dir.is_some()
+            && !ask.ask(
+                &format!("Create a domus config ({PROFILE_FILE}, {MODULES_DIR}/) in {shown}?"),
+                true,
+            )?
+        {
             bail!("aborted");
         }
         // Asked before anything is written, so declining leaves no half-made config.
@@ -158,19 +174,59 @@ pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Re
             writeln!(out, "this machine's config is now {shown}")?;
         }
     }
-    if !exists {
-        writeln!(
-            out,
-            "next: add a module under {MODULES_DIR}/ (`domus guide` explains how), then run \
-             `domus plan`"
-        )?;
+    if exists {
+        writeln!(out, "next: run `domus plan`")?;
+        return Ok(());
     }
+    // From elsewhere the registered config is found too, but `cd` puts the user where the
+    // guide's steps (writing module files) happen.
+    let cd = if input.cwd.canonicalize().ok().as_ref() == Some(dir) {
+        String::new()
+    } else {
+        format!("cd {shown}, then ")
+    };
+    writeln!(
+        out,
+        "next: {cd}follow \"{START_SECTION}\" in `domus guide`\n      (also at {START_URL})"
+    )?;
     Ok(())
+}
+
+/// Without a folder argument: says which folder domus would use, and lets the user type
+/// another. A `cwd` that already is a config is taken as it is.
+fn choose_dir(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<PathBuf> {
+    let cwd = input.cwd;
+    if cwd.join(PROFILE_FILE).is_file() {
+        return Ok(cwd.to_path_buf());
+    }
+    let home = home_in_root(input.target)?;
+    let is_home = cwd.canonicalize().ok() == home.canonicalize().ok();
+    let note = if is_home {
+        ", which is your home folder: a subfolder such as ~/domus keeps the config apart"
+    } else {
+        ""
+    };
+    writeln!(
+        out,
+        "domus will set up a config in {} (the current directory{note}).",
+        cwd.display()
+    )?;
+    let answer = ask.line("Press Enter to use it, or type another folder:")?;
+    let answer = answer.trim();
+    Ok(match answer {
+        "" => cwd.to_path_buf(),
+        "~" => home,
+        _ => match answer.strip_prefix("~/") {
+            Some(rest) => home.join(rest),
+            None => cwd.join(answer),
+        },
+    })
 }
 
 fn create(dir: &Path, agents: bool, out: &mut dyn Write) -> Result<()> {
     let modules = dir.join(MODULES_DIR);
     fs::create_dir_all(&modules).with_context(|| format!("cannot create {}", modules.display()))?;
+    writeln!(out, "created {}/", modules.display())?;
     write_new(&dir.join(PROFILE_FILE), PROFILE_TEMPLATE, out)?;
     if agents {
         write_new(&dir.join(AGENTS_FILE), AGENTS_BLOCK, out)?;
@@ -263,12 +319,23 @@ mod tests {
         }
     }
 
-    struct Answers(Vec<bool>, Vec<String>);
+    /// Canned answers, in order; `asked` records every question and prompt.
+    #[derive(Default)]
+    struct Answers {
+        yes_no: Vec<bool>,
+        lines: Vec<&'static str>,
+        asked: Vec<String>,
+    }
 
     impl Ask for Answers {
         fn ask(&mut self, question: &str, _default: bool) -> Result<bool> {
-            self.1.push(question.to_owned());
-            Ok(self.0.remove(0))
+            self.asked.push(question.to_owned());
+            Ok(self.yes_no.remove(0))
+        }
+
+        fn line(&mut self, prompt: &str) -> Result<String> {
+            self.asked.push(prompt.to_owned());
+            Ok(self.lines.remove(0).to_owned())
         }
     }
 
@@ -285,22 +352,40 @@ mod tests {
         tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
     }
 
+    /// `domus init <dir>`, run from `tmp`.
     fn run(tmp: &Path, dir: &Path, answers: Vec<bool>) -> (Result<()>, Vec<String>, String) {
-        let mut ask = Answers(answers, Vec::new());
+        run_in(
+            tmp,
+            tmp,
+            Some(dir),
+            Answers {
+                yes_no: answers,
+                ..Answers::default()
+            },
+        )
+    }
+
+    fn run_in(
+        tmp: &Path,
+        cwd: &Path,
+        dir: Option<&Path>,
+        mut ask: Answers,
+    ) -> (Result<()>, Vec<String>, String) {
         let mut out = Vec::new();
         let res = init(
             &InitInput {
                 target: &target(tmp),
+                cwd,
                 dir,
                 agents: true,
             },
             &mut ask,
             &mut out,
         );
-        let out = String::from_utf8(out)
-            .unwrap()
-            .replace(&*tmp.to_string_lossy(), "[TMP]");
-        (res, ask.1, out)
+        let tmp = &*tmp.to_string_lossy();
+        let out = String::from_utf8(out).unwrap().replace(tmp, "[TMP]");
+        let asked = ask.asked.iter().map(|q| q.replace(tmp, "[TMP]")).collect();
+        (res, asked, out)
     }
 
     #[test]
@@ -312,16 +397,18 @@ mod tests {
         assert_eq!(
             asked,
             [
-                format!("Create a domus config in {}?", dir.display()),
+                "Create a domus config (domus.toml, modules/) in [TMP]/domus?".to_owned(),
                 "Add an AGENTS.md for coding agents working in it?".to_owned()
             ]
         );
-        insta::assert_snapshot!(out, @r"
+        insta::assert_snapshot!(out, @r#"
+        created [TMP]/domus/modules/
         created [TMP]/domus/domus.toml
         created [TMP]/domus/AGENTS.md
         this machine's config is now [TMP]/domus
-        next: add a module under modules/ (`domus guide` explains how), then run `domus plan`
-        ");
+        next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
+              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        "#);
         assert!(dir.join("modules").is_dir());
         assert_eq!(
             fs::read_to_string(dir.join("AGENTS.md")).unwrap(),
@@ -369,6 +456,102 @@ mod tests {
     }
 
     #[test]
+    fn without_a_folder_enter_takes_the_current_directory() {
+        let tmp = tempdir();
+        let cwd = tmp.path().join("work");
+        fs::create_dir_all(&cwd).unwrap();
+        let (res, asked, out) = run_in(
+            tmp.path(),
+            &cwd,
+            None,
+            Answers {
+                yes_no: vec![false],
+                lines: vec![""],
+                ..Answers::default()
+            },
+        );
+        res.unwrap();
+        // Choosing the folder was the confirmation: only AGENTS.md is asked about.
+        assert_eq!(
+            asked,
+            [
+                "Press Enter to use it, or type another folder:",
+                "Add an AGENTS.md for coding agents working in it?",
+            ]
+        );
+        insta::assert_snapshot!(out, @r#"
+        domus will set up a config in [TMP]/work (the current directory).
+        created [TMP]/work/modules/
+        created [TMP]/work/domus.toml
+        this machine's config is now [TMP]/work
+        next: follow "Start a new config" in `domus guide`
+              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        "#);
+    }
+
+    #[test]
+    fn without_a_folder_in_home_a_typed_folder_is_used() {
+        let tmp = tempdir();
+        let home = tmp.path().join("root/home/me");
+        fs::create_dir_all(&home).unwrap();
+        let (res, _, out) = run_in(
+            tmp.path(),
+            &home,
+            None,
+            Answers {
+                yes_no: vec![false],
+                lines: vec!["~/domus"],
+                ..Answers::default()
+            },
+        );
+        res.unwrap();
+        insta::assert_snapshot!(out, @r#"
+        domus will set up a config in [TMP]/root/home/me (the current directory, which is your home folder: a subfolder such as ~/domus keeps the config apart).
+        created [TMP]/root/home/me/domus/modules/
+        created [TMP]/root/home/me/domus/domus.toml
+        this machine's config is now [TMP]/root/home/me/domus
+        next: cd [TMP]/root/home/me/domus, then follow "Start a new config" in `domus guide`
+              (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
+        "#);
+        assert!(!home.join("domus.toml").exists());
+
+        // A relative answer is taken from the current directory.
+        let (res, _, _) = run_in(
+            tmp.path(),
+            &home,
+            None,
+            Answers {
+                yes_no: vec![false, true],
+                lines: vec!["configs/mine"],
+                ..Answers::default()
+            },
+        );
+        res.unwrap();
+        assert!(home.join("configs/mine/domus.toml").is_file());
+    }
+
+    #[test]
+    fn without_a_folder_a_config_in_the_current_directory_is_not_asked_about() {
+        let tmp = tempdir();
+        let cwd = tmp.path().join("cloned");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(cwd.join("domus.toml"), "").unwrap();
+        let (res, asked, out) = run_in(tmp.path(), &cwd, None, Answers::default());
+        res.unwrap();
+        assert_eq!(asked, Vec::<String>::new());
+        insta::assert_snapshot!(out, @r"
+        this machine's config is now [TMP]/cloned
+        next: run `domus plan`
+        ");
+    }
+
+    #[test]
+    fn the_next_line_names_a_section_of_the_guide() {
+        assert!(GUIDE.contains(&format!("\n## {START_SECTION}\n")));
+        assert!(START_URL.ends_with("#start-a-new-config"));
+    }
+
+    #[test]
     fn an_existing_config_is_registered_untouched() {
         let tmp = tempdir();
         let dir = tmp.path().join("cloned");
@@ -377,12 +560,18 @@ mod tests {
         let (res, asked, out) = run(tmp.path(), &dir, vec![]);
         res.unwrap();
         assert_eq!(asked, Vec::<String>::new());
-        insta::assert_snapshot!(out, @"this machine's config is now [TMP]/cloned");
+        insta::assert_snapshot!(out, @r"
+        this machine's config is now [TMP]/cloned
+        next: run `domus plan`
+        ");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 
         let (res, _, out) = run(tmp.path(), &dir, vec![]);
         res.unwrap();
-        insta::assert_snapshot!(out, @"[TMP]/cloned is already this machine's config");
+        insta::assert_snapshot!(out, @r"
+        [TMP]/cloned is already this machine's config
+        next: run `domus plan`
+        ");
     }
 
     #[test]
