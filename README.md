@@ -26,49 +26,9 @@ steps. `domus apply` makes the machine match.
 It runs on **Arch Linux, Debian/Ubuntu, Fedora, openSUSE and macOS**, and installs
 packages with **pacman, the AUR, apt, dnf, zypper, Flatpak and Homebrew**.
 
-## Features
+## Example
 
-- **Real files, synced both ways.** Dotfiles are copied, not symlinked. Edit the live file
-  or the repo copy: a 3-way comparison finds which side changed and never silently
-  overwrites a conflict.
-- **One repo, every machine.** `[platform.debian]` or `[platform.macos]` blocks add what
-  differs; domus detects where it runs.
-- **Plan before apply.** `domus plan` shows exactly what would change, with diffs.
-- **Services included.** Enable systemd units or launchd jobs, or ship your own.
-- **Self-contained modules.** Disable a module and `domus status` lists what it left
-  behind. `domus why` tells you which module owns a package, file or unit.
-- **Easy to leave GNU stow.** `domus adopt` turns stow symlinks into real files.
-
-## Install
-
-On Linux (x86_64, aarch64; any supported distro) and macOS (Intel, Apple silicon):
-
-```sh
-curl -LsSf https://github.com/zerbiniandrea/domus/releases/latest/download/domus-installer.sh | sh
-```
-
-It installs the binary to `~/.local/bin`; run it again to update. Binaries are also on the
-[releases page](https://github.com/zerbiniandrea/domus/releases).
-
-From source (Rust 1.100 or newer):
-
-```sh
-cargo install --git https://github.com/zerbiniandrea/domus --locked
-```
-
-## Quick start
-
-`domus init` in a folder (say `~/domus`) creates the config and makes it this machine's:
-
-```
-~/domus/
-├── domus.toml                 # machine settings, e.g. aur_helper = "paru"
-└── modules/
-    └── terminal/
-        ├── module.toml
-        ├── install-font.sh
-        └── files/home/.config/kitty/kitty.conf
-```
+A module is a folder with a `module.toml`:
 
 ```toml
 # modules/terminal/module.toml
@@ -86,7 +46,7 @@ track = ["~/.config/kitty"]                         # same config everywhere
 steps.system = { script = "install-font.sh" }       # no Nerd Font package there
 ```
 
-On an Arch machine:
+On an Arch machine, `domus plan` shows:
 
 ```
 $ domus plan
@@ -98,11 +58,44 @@ files
 Plan: install 2 packages, write 1 file.
 ```
 
-`domus apply` does it. Later, edit `kitty.conf` in place and `domus fetch` copies it back
-into the repo. A package source is used wherever its tool exists; a `[platform.<name>]`
-block adds what only one platform needs. Modules can also enable services, ship their own
-unit files, require other modules and run steps at other points: see the
-[docs](https://zerbiniandrea.github.io/domus/).
+`domus apply` does it. `kitty.conf` lives in the module under `files/home/.config/kitty/`;
+edit the live file and `domus fetch` copies it back into the repo. A package source is
+used wherever its tool exists; a `[platform.<name>]` block adds what only one platform
+needs. Modules can also enable services, ship their own unit files, require other modules
+and run steps at other points: see the [docs](https://zerbiniandrea.github.io/domus/).
+
+## Features
+
+- **Real files, synced both ways.** Dotfiles are copied, not symlinked. Edit the live file
+  or the repo copy: a 3-way comparison finds which side changed and never silently
+  overwrites a conflict.
+- **One repo, every machine.** `[platform.debian]` or `[platform.macos]` blocks add what
+  differs; domus detects where it runs. [More](https://zerbiniandrea.github.io/domus/platforms.html)
+- **Plan before apply.** `domus plan` shows exactly what would change, with diffs.
+- **Services included.** Enable systemd units or launchd jobs, or ship your own.
+- **Self-contained modules.** Disable a module and `domus status` lists what it left
+  behind. `domus why` tells you which module owns a package, file or unit.
+- **Easy to leave GNU stow.** `domus adopt` turns stow symlinks into real files.
+  [How](https://zerbiniandrea.github.io/domus/stow.html)
+
+## Install
+
+On Linux (x86_64, aarch64; any supported distro) and macOS (Intel, Apple silicon):
+
+```sh
+curl -LsSf https://github.com/zerbiniandrea/domus/releases/latest/download/domus-installer.sh | sh
+```
+
+Run it again to update.
+
+From source (Rust 1.100 or newer):
+
+```sh
+cargo install --git https://github.com/zerbiniandrea/domus --locked
+```
+
+To start, run `domus init` in an empty folder (say `~/domus`): it makes that folder this
+machine's config.
 
 ## Commands
 
@@ -117,15 +110,13 @@ domus init          # make this folder the machine's config
 domus guide         # the full reference, for this version
 ```
 
-The config is any folder: `domus init` in it (or in an empty one, to start) makes it this
-machine's config, and domus then works from anywhere. It can also write an `AGENTS.md` so
-coding agents working in the folder know how to use domus.
+`domus init` can also write an `AGENTS.md` so coding agents working in the config folder
+know how to use domus.
 
 ## Documentation
 
-- [Docs](https://zerbiniandrea.github.io/domus/) (sources in [docs/src](docs/src)): config format, every
-  command, [multiple platforms](https://zerbiniandrea.github.io/domus/platforms.html),
-  [migrating from GNU stow](https://zerbiniandrea.github.io/domus/stow.html)
+The full docs are at [zerbiniandrea.github.io/domus](https://zerbiniandrea.github.io/domus/),
+and `domus guide` prints them for your installed version.
 
 ## License
 
