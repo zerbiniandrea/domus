@@ -94,6 +94,9 @@ pub struct PackagePlan {
     pub names: Vec<String>,
     /// Why these packages will not be installed for this target, if they won't.
     pub skip: Option<String>,
+    /// The program of `source`, for example `flatpak`, when it is not in `PATH`. `names` is
+    /// then every wanted package, and an earlier phase of `apply` must install the program.
+    pub missing_program: Option<&'static str>,
 }
 
 /// Building the AUR helper from the AUR (see [`crate::backend::bootstrap_aur_helper`]).
@@ -428,19 +431,25 @@ fn plan_packages(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<Packa
             continue;
         }
         let skip = package_skip_reason(source, input.target);
-        let names = if skip.is_some() && !queryable_under_root(source) {
-            // Cannot even be queried for this target.
-            wanted.into_iter().collect()
-        } else {
-            package_backend(source, input.runner, input.target, None)
-                .missing(&wanted)
-                .with_context(|| format!("cannot list installed {source} packages"))?
-        };
+        let backend = package_backend(source, input.runner, input.target, None);
+        let missing_program = backend
+            .program()
+            .filter(|program| skip.is_none() && !input.runner.has_program(program));
+        let names =
+            if missing_program.is_some() || (skip.is_some() && !queryable_under_root(source)) {
+                // Nothing to query: every wanted package is missing.
+                wanted.into_iter().collect()
+            } else {
+                backend
+                    .missing(&wanted)
+                    .with_context(|| format!("cannot list installed {source} packages"))?
+            };
         if !names.is_empty() {
             out.push(PackagePlan {
                 source,
                 names,
                 skip,
+                missing_program,
             });
         }
     }
@@ -915,6 +924,7 @@ mod tests {
                 source: Source::Pacman,
                 names: vec!["b".into()],
                 skip: None,
+                missing_program: None,
             }]
         );
         assert_eq!(p.summary().packages, 1);
@@ -947,6 +957,7 @@ mod tests {
                 source: Source::Pacman,
                 names: vec!["git".into()],
                 skip: None,
+                missing_program: None,
             }]
         );
     }
@@ -1014,6 +1025,7 @@ mod tests {
                     "apt installs need the live system (--root {})",
                     root_of(&w)
                 )),
+                missing_program: None,
             }]
         );
         assert_eq!(runner.command_lines(), Vec::<String>::new());
@@ -1038,6 +1050,7 @@ mod tests {
                     source,
                     names: vec!["kitty".into()],
                     skip: None,
+                    missing_program: None,
                 }]
             );
             assert_eq!(
@@ -1053,6 +1066,7 @@ mod tests {
             source,
             names: vec!["x".into()],
             skip: None,
+            missing_program: None,
         };
         let bootstrap = AurBootstrap {
             helper: "paru".into(),
@@ -1124,6 +1138,38 @@ mod tests {
             force: false,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn flatpak_apps_all_missing_when_flatpak_is_not_installed() {
+        let mut w = World::new();
+        for name in ["org.b", "org.a"] {
+            w.module("m").packages.push(PackageSpec {
+                name: name.into(),
+                source: Source::Flatpak,
+            });
+        }
+        let runner = FakeRunner::new().without_program("flatpak");
+        let p = plan_live(&w, &runner);
+        assert_eq!(
+            p.packages,
+            vec![PackagePlan {
+                source: Source::Flatpak,
+                names: vec!["org.a".into(), "org.b".into()],
+                skip: None,
+                missing_program: Some("flatpak"),
+            }]
+        );
+        assert_eq!(runner.command_lines(), Vec::<String>::new());
+        assert_eq!(p.summary().packages, 2);
+
+        let runner = FakeRunner::new().with(
+            "flatpak list --app --columns=application",
+            Reply::ok("org.a\n"),
+        );
+        let p = plan_live(&w, &runner);
+        assert_eq!(p.packages[0].names, ["org.b"]);
+        assert_eq!(p.packages[0].missing_program, None);
     }
 
     #[test]

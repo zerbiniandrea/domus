@@ -26,6 +26,10 @@ domus installs the packages that are missing and never removes a package. The wa
 
 The packages phase installs in this order: the native manager, the AUR helper build if necessary, AUR packages, then Flatpak packages. On macOS, `brew` comes before `cask`. Prompts stay with the tools: domus adds no `-y` or `--noconfirm`, except for Flatpak.
 
+A new machine often has no `flatpak` or `brew`. During `apply`, a `prepare` step can install either one, and a native package can install `flatpak`. If the program is not in `PATH`, `plan` cannot list the installed packages. It shows every wanted package of that source as missing, for example `flatpak: app.zen_browser.zen (flatpak not installed yet)`. If the program is still not in `PATH` when `apply` reaches these packages, `apply` stops with an error.
+
+domus reads `PATH` once, when it starts. The Homebrew installer adds `brew` to `PATH` only for new shells. If a `prepare` step installs Homebrew, open a new shell after the first `apply` and run `domus apply` again.
+
 ## AUR
 
 `aur_helper` in `domus.toml` names the command for AUR installs:

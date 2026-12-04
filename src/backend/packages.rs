@@ -63,6 +63,25 @@ pub trait PackageBackend {
         let installed = self.installed()?;
         Ok(wanted.difference(&installed).cloned().collect())
     }
+
+    /// The program that this backend runs, when the system may lack it until `apply`
+    /// installs it: from a `prepare` step or with an earlier package. `None` when the
+    /// platform always has it.
+    fn program(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+const FLATPAK: &str = "flatpak";
+const BREW: &str = "brew";
+
+/// Fails with [`BackendError::ProgramNotFound`] when `program` is not in `PATH`.
+fn require_program(runner: &dyn CommandRunner, program: &'static str) -> Result<(), BackendError> {
+    if runner.has_program(program) {
+        Ok(())
+    } else {
+        Err(BackendError::ProgramNotFound { program })
+    }
 }
 
 /// The backend for `source`. `aur_helper` (`aur_helper` in domus.toml) is only used by
@@ -240,7 +259,7 @@ impl<'a> Flatpak<'a> {
 impl PackageBackend for Flatpak<'_> {
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         self.require_live()?;
-        let cmd = Cmd::new("flatpak").args(["list", "--app", "--columns=application"]);
+        let cmd = Cmd::new(FLATPAK).args(["list", "--app", "--columns=application"]);
         let output = checked_output(self.runner, &cmd)?;
         Ok(parse_flatpak_list(&output.stdout))
     }
@@ -250,10 +269,15 @@ impl PackageBackend for Flatpak<'_> {
             return Ok(());
         }
         self.require_live()?;
-        let cmd = Cmd::new("flatpak")
+        require_program(self.runner, FLATPAK)?;
+        let cmd = Cmd::new(FLATPAK)
             .args(["install", "--user", "-y", "flathub"])
             .args(names);
         checked_interactive(self.runner, &cmd)
+    }
+
+    fn program(&self) -> Option<&'static str> {
+        Some(FLATPAK)
     }
 }
 
@@ -411,7 +435,7 @@ impl<'a> Homebrew<'a> {
 impl PackageBackend for Homebrew<'_> {
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         let kind = if self.cask { "--cask" } else { "--formula" };
-        let cmd = Cmd::new("brew").args(["list", kind, "-1"]);
+        let cmd = Cmd::new(BREW).args(["list", kind, "-1"]);
         Ok(parse_lines(&checked_output(self.runner, &cmd)?.stdout))
     }
 
@@ -419,7 +443,8 @@ impl PackageBackend for Homebrew<'_> {
         if names.is_empty() {
             return Ok(());
         }
-        let cmd = Cmd::new("brew").arg("install");
+        require_program(self.runner, BREW)?;
+        let cmd = Cmd::new(BREW).arg("install");
         let cmd = if self.cask { cmd.arg("--cask") } else { cmd };
         checked_interactive(self.runner, &cmd.args(names))
     }
@@ -437,6 +462,10 @@ impl PackageBackend for Homebrew<'_> {
             })
             .cloned()
             .collect())
+    }
+
+    fn program(&self) -> Option<&'static str> {
+        Some(BREW)
     }
 }
 
@@ -783,6 +812,25 @@ mod tests {
             ]
         );
         assert!(fake.invocations()[1].interactive);
+    }
+
+    #[test]
+    fn install_fails_when_the_manager_is_not_in_path() {
+        let target = live();
+        for (source, program) in [
+            (Source::Flatpak, "flatpak"),
+            (Source::Brew, "brew"),
+            (Source::Cask, "brew"),
+        ] {
+            let fake = FakeRunner::new().without_program(program);
+            let backend = package_backend(source, &fake, &target, None);
+            assert_eq!(backend.program(), Some(program));
+            assert_eq!(
+                backend.install(&names(&["x"])).unwrap_err().to_string(),
+                format!("`{program}` is not in PATH: install it in a prepare step")
+            );
+            assert_eq!(fake.command_lines(), Vec::<String>::new());
+        }
     }
 
     #[test]

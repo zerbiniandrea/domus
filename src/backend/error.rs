@@ -87,6 +87,13 @@ pub enum BackendError {
         scope: UnitScope,
     },
 
+    /// The program that installs some packages is not in `PATH`.
+    #[error("`{program}` is not in PATH: install it in a prepare step")]
+    ProgramNotFound {
+        /// The missing program, for example `flatpak`.
+        program: &'static str,
+    },
+
     /// AUR packages are to be installed but no AUR helper is configured.
     #[error("no AUR helper configured: set `aur_helper` in domus.toml")]
     NoAurHelper,

@@ -316,9 +316,14 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
 
 fn package_item(o: &mut Out, p: &PackagePlan) {
     let names = p.names.join(" ");
-    match &p.skip {
-        None => o.item("+", Paint::Green, &format!("{}: {names}", p.source)),
-        Some(reason) => o.item(
+    match (&p.skip, p.missing_program) {
+        (None, None) => o.item("+", Paint::Green, &format!("{}: {names}", p.source)),
+        (None, Some(program)) => o.item(
+            "+",
+            Paint::Green,
+            &format!("{}: {names} ({program} not installed yet)", p.source),
+        ),
+        (Some(reason), _) => o.item(
             "-",
             Paint::Dim,
             &format!("{}: {names} (skipped: {reason})", p.source),
@@ -663,6 +668,7 @@ mod tests {
             source,
             names: names.iter().map(|n| (*n).to_owned()).collect(),
             skip: None,
+            missing_program: None,
         };
         let mut p = Plan {
             packages: vec![
@@ -682,6 +688,17 @@ mod tests {
           + aur: build paru from the AUR (not installed)
           + aur: visual-studio-code-bin zen-browser-bin
           + flatpak: org.gimp.GIMP
+
+        Plan: install 4 packages, build the AUR helper.
+        ");
+
+        p.packages[2].missing_program = Some("flatpak");
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        packages
+          + pacman: git
+          + aur: build paru from the AUR (not installed)
+          + aur: visual-studio-code-bin zen-browser-bin
+          + flatpak: org.gimp.GIMP (flatpak not installed yet)
 
         Plan: install 4 packages, build the AUR helper.
         ");
