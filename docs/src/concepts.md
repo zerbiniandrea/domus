@@ -33,7 +33,7 @@ sudo = "doas"         # the command that runs commands as root
 
 | Key | Default | Meaning |
 |---|---|---|
-| `min_version` | none | The oldest domus version that can use the config, as `X`, `X.Y` or `X.Y.Z`. An older domus stops with an error that asks you to update it. domus checks this key before the rest of `domus.toml`, so a newer key gets this error and not an "unknown field" error. Versions before the key existed report it as an unknown field. |
+| `min_version` | none | The oldest domus version that can use the config, as `X`, `X.Y` or `X.Y.Z`. An older domus stops with an error that asks you to update it. domus checks this key before the rest of `domus.toml`, so a newer key gets this error and not an "unknown field" error. Versions before the key existed report it as an unknown field. `domus init` sets it to its own `X.Y` in a new config; raise it when you use a key that a newer domus added. |
 | `aur_helper` | none | The command for AUR installs. See [Packages](packages.md#aur). |
 | `sudo` | `sudo` | The command that runs commands as root on the live system, for example `doas` or `run0`. It must be a command name in `PATH`, without arguments. domus uses it for package installs, files outside `~`, system units and launchd daemons. It does not change your steps, the AUR helper, or `makepkg`, which run their own commands. With `--root`, domus uses no root command. |
 

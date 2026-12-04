@@ -24,13 +24,21 @@ const START_URL: &str = "https://zerbiniandrea.github.io/domus/setup.html#start-
 const BLOCK_BEGIN: &str = "<!-- domus:begin";
 const BLOCK_END: &str = "<!-- domus:end -->";
 
-const PROFILE_TEMPLATE: &str = "\
-# Settings for this machine (`domus guide` has the reference). May stay empty.
+/// The `domus.toml` of a new config. It pins `min_version` to the `X.Y` of this domus:
+/// a new config needs nothing newer, and the line shows that the key exists.
+fn profile_template() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let major_minor = version.rsplit_once('.').map_or(version, |(mm, _)| mm);
+    format!(
+        "\
+# Settings for this machine (`domus guide` has the reference).
 
-# min_version = \"0.2\"   # the oldest domus that can use this config
+min_version = \"{major_minor}\"   # the oldest domus that can use this config; raise it when you use a newer key
 # aur_helper = \"paru\"   # needed once an enabled module lists AUR packages (Arch)
 # sudo = \"doas\"         # the command that runs commands as root (default: sudo)
-";
+"
+    )
+}
 
 /// The managed block of `AGENTS.md`: only what holds across domus versions; the details
 /// come from `domus guide`, which always matches the installed binary.
@@ -262,7 +270,7 @@ fn create(dir: &Path, agents: bool, out: &mut dyn Write) -> Result<()> {
     let modules = dir.join(MODULES_DIR);
     fs::create_dir_all(&modules).with_context(|| format!("cannot create {}", modules.display()))?;
     writeln!(out, "created {}/", modules.display())?;
-    write_new(&dir.join(PROFILE_FILE), PROFILE_TEMPLATE, out)?;
+    write_new(&dir.join(PROFILE_FILE), &profile_template(), out)?;
     if agents {
         write_new(&dir.join(AGENTS_FILE), AGENTS_BLOCK, out)?;
     }
@@ -519,7 +527,13 @@ mod tests {
             AGENTS_BLOCK
         );
         assert_eq!(registered(&target(tmp.path())).unwrap(), Some(dir.clone()));
-        // The template is a valid, empty profile.
+        // The template is a valid profile, pinned to this version.
+        let profile = fs::read_to_string(dir.join("domus.toml")).unwrap();
+        let major_minor = env!("CARGO_PKG_VERSION").rsplitn(2, '.').last().unwrap();
+        assert!(
+            profile.contains(&format!("\nmin_version = \"{major_minor}\" ")),
+            "{profile}"
+        );
         crate::config::load(&dir, crate::model::Platform::Arch).unwrap();
     }
 
