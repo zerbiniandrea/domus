@@ -1502,6 +1502,7 @@ mod tests {
             crate::cli::render::RenderOptions {
                 color: false,
                 diff: false,
+                steps: false,
             },
         );
         let units = &text[text.find("units").unwrap()..];
@@ -1532,6 +1533,7 @@ mod tests {
             crate::cli::render::RenderOptions {
                 color: false,
                 diff: false,
+                steps: false,
             },
         );
         let units = &text[text.find("units").unwrap()..];

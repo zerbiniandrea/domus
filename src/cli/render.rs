@@ -19,6 +19,9 @@ pub struct RenderOptions {
     pub color: bool,
     /// Show unified diffs for files (otherwise only paths and a short description).
     pub diff: bool,
+    /// List each step under its phase (otherwise one line names the modules whose steps
+    /// run: they run on every apply, so listing them every time is noise).
+    pub steps: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -205,7 +208,9 @@ impl Out {
 pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
     let mut o = Out::new(opts);
 
-    steps(&mut o, "prepare", &plan.prepare);
+    if opts.steps {
+        steps(&mut o, "prepare", &plan.prepare);
+    }
 
     if !plan.packages.is_empty() || plan.aur_bootstrap.is_some() {
         o.header("packages");
@@ -244,7 +249,9 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
         }
     }
 
-    steps(&mut o, "system", &plan.system);
+    if opts.steps {
+        steps(&mut o, "system", &plan.system);
+    }
 
     let units: Vec<_> = plan
         .units
@@ -269,7 +276,9 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
         }
     }
 
-    steps(&mut o, "session", &plan.session);
+    if opts.steps {
+        steps(&mut o, "session", &plan.session);
+    }
 
     let summary = plan.summary();
     if !o.buf.is_empty() {
@@ -296,6 +305,9 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
         );
         let text = o.paint(Paint::Dim, &text);
         o.line(&text);
+    }
+    if !opts.steps {
+        steps_lines(&mut o, plan);
     }
     let text = summary_line(&summary);
     o.line(&text);
@@ -462,6 +474,39 @@ fn steps(o: &mut Out, phase: &str, steps: &[StepPlan]) {
     }
 }
 
+/// The steps folded into lines before the summary: `steps: a, b (run on every apply)`,
+/// then one `skipped steps: c, d (reason)` line for each reason. A module with steps in
+/// several phases is named once per line.
+fn steps_lines(o: &mut Out, plan: &Plan) {
+    let all = || plan.prepare.iter().chain(&plan.system).chain(&plan.session);
+    let mut groups: Vec<(Option<&str>, Vec<&str>)> = Vec::new();
+    for s in all() {
+        let reason = s.skip.as_deref();
+        let i = groups
+            .iter()
+            .position(|(r, _)| *r == reason)
+            .unwrap_or_else(|| {
+                groups.push((reason, Vec::new()));
+                groups.len() - 1
+            });
+        let names = &mut groups[i].1;
+        if !names.contains(&s.module.0.as_str()) {
+            names.push(&s.module.0);
+        }
+    }
+    // The steps that run come first, whatever phase the skipped ones are in.
+    groups.sort_by_key(|(r, _)| r.is_some());
+    for (reason, names) in groups {
+        let names = names.join(", ");
+        let text = match reason {
+            None => format!("steps: {names} (run on every apply)"),
+            Some(r) => format!("skipped steps: {names} ({r})"),
+        };
+        let text = o.paint(Paint::Dim, &text);
+        o.line(&text);
+    }
+}
+
 pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -484,9 +529,6 @@ pub fn summary_line(s: &Summary) -> String {
     if s.units > 0 {
         work.push(format!("enable {}", plural(s.units, "unit", "units")));
     }
-    if s.steps > 0 {
-        work.push(format!("run {}", plural(s.steps, "step", "steps")));
-    }
     let mut notes = Vec::new();
     if s.conflicts > 0 {
         notes.push(format!(
@@ -506,7 +548,11 @@ pub fn summary_line(s: &Summary) -> String {
     if s.skipped > 0 {
         notes.push(format!("{} skipped", s.skipped));
     }
-    let mut out = if work.is_empty() {
+    // Steps are not part of the work: they run on every apply and their own line names
+    // them. "Nothing to change" says that apply still runs them.
+    let mut out = if work.is_empty() && s.steps > 0 {
+        "Nothing to change".to_owned()
+    } else if work.is_empty() {
         "Nothing to do".to_owned()
     } else {
         format!("Plan: {}", work.join(", "))
@@ -603,8 +649,7 @@ mod tests {
         };
         assert_eq!(
             summary_line(&s),
-            "Plan: install 2 packages, build the AUR helper, write 1 file, enable 1 unit, \
-             run 3 steps; \
+            "Plan: install 2 packages, build the AUR helper, write 1 file, enable 1 unit; \
              1 conflict (apply refuses; --force keeps the repo side), 2 files changed live, \
              1 leftover file, 1 skipped."
         );
@@ -655,6 +700,62 @@ mod tests {
     }
 
     #[test]
+    fn steps_fold_into_lines_unless_listed() {
+        use crate::model::{ModuleName, Phase};
+        use crate::plan::StepPlan;
+        let step = |module: &str, phase, cmd: &str, skip: Option<&str>| StepPlan {
+            module: ModuleName(module.into()),
+            phase,
+            step: Step::Inline(cmd.into()),
+            skip: skip.map(Into::into),
+        };
+        let p = Plan {
+            prepare: vec![step("pacman", Phase::Prepare, "sed -i x", None)],
+            system: vec![
+                step("docker", Phase::System, "true", None),
+                step("pacman", Phase::System, "true", None),
+            ],
+            session: vec![
+                step(
+                    "noctalia",
+                    Phase::Session,
+                    "a\nb",
+                    Some("no Wayland session"),
+                ),
+                step(
+                    "hyprland",
+                    Phase::Session,
+                    "gsettings set x",
+                    Some("no Wayland session"),
+                ),
+            ],
+            ..Plan::default()
+        };
+        // A module with steps in two phases is named once; skipped steps come after.
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        steps: pacman, docker (run on every apply)
+        skipped steps: noctalia, hyprland (no Wayland session)
+        Nothing to change; 2 skipped.
+        ");
+        let listed = RenderOptions {
+            steps: true,
+            ..RenderOptions::default()
+        };
+        insta::assert_snapshot!(plan(&p, listed), @r"
+        prepare
+          > pacman: sed -i x
+        system
+          > docker: true
+          > pacman: true
+        session
+          - noctalia: a … (skipped: no Wayland session)
+          - hyprland: gsettings set x (skipped: no Wayland session)
+
+        Nothing to change; 2 skipped.
+        ");
+    }
+
+    #[test]
     fn disabled_modules_line() {
         let mut p = Plan::default();
         insta::assert_snapshot!(plan(&p, RenderOptions::default()), @"Nothing to do.");
@@ -670,6 +771,7 @@ mod tests {
         let colored = RenderOptions {
             color: true,
             diff: false,
+            steps: false,
         };
         assert!(
             plan(&p, colored).starts_with("\x1b[2mdisabled: alacritty, niri\x1b[0m\n"),
@@ -700,6 +802,7 @@ mod tests {
         let colored = RenderOptions {
             color: true,
             diff: false,
+            steps: false,
         };
         assert!(
             plan(&p, colored).contains("\x1b[2mother platforms: hyprland, sddm\x1b[0m\n"),
@@ -759,6 +862,7 @@ mod tests {
         let colored = Out::new(RenderOptions {
             color: true,
             diff: false,
+            steps: false,
         });
         assert_eq!(colored.paint(Paint::Red, "x"), "\x1b[31mx\x1b[0m");
     }

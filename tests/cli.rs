@@ -142,11 +142,10 @@ fn plan_on_debian_uses_the_debian_block() {
       - flatpak: net.kovidgoyal.kitty (skipped: flatpak is not supported (--root [TMP]/root))
     files
       + ~/.config/kitty/kitty.conf (kitty): new, mode 644
-    system
-      > kitty: script debian.sh
 
     other platforms: iterm
-    Plan: write 1 file, run 1 step; 2 skipped.
+    steps: kitty (run on every apply)
+    Plan: write 1 file; 2 skipped.
     ");
 }
 

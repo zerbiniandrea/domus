@@ -314,6 +314,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
     let opts = |diff: bool| RenderOptions {
         color,
         diff: diff || cli.verbose > 0,
+        steps: cli.verbose > 0,
     };
     match &cli.command {
         Command::Plan { diff, force } => cmd_plan(&ws, opts(*diff), *force),
