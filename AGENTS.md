@@ -73,3 +73,7 @@ If you changed `docs/`, also run `mdbook build docs` when mdBook is installed. T
 ## Commits
 
 Use Conventional Commits without emoji: `type(scope): description`, for example `fix(files): keep the mode on adopt`. The scope is usually the module that the change touches, for example `config`, `files`, `plan` or `cli`. Add no co-author lines.
+
+## Releases
+
+Release only when the user asks. Use `cargo release <patch|minor|major|X.Y.Z> --execute` from a clean, pushed `main` with green CI (config in `release.toml`). It bumps the version in `Cargo.toml` and `Cargo.lock`, commits `chore: release vX.Y.Z`, tags `vX.Y.Z` and pushes. The tag starts `.github/workflows/release.yml` (dist), which builds the binaries and the installer and publishes the GitHub Release. Don't tag by hand: dist fails when the tag doesn't match the version in `Cargo.toml`.
