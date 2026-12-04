@@ -5,21 +5,21 @@
   </picture>
 </p>
 
-<p align="center">Your Linux system, declared in modules.</p>
+<p align="center">Your Linux or macOS system, declared in modules.</p>
 
 ---
 
-domus describes one Linux machine (Arch, Debian/Ubuntu, Fedora, openSUSE) as a folder of
+domus describes one machine (Arch, Debian/Ubuntu, Fedora, openSUSE or macOS) as a folder of
 **modules**: one per intent (`kitty`, `docker`, `backup`…), each saying why it exists and
-what it needs. `domus apply` makes the machine match: packages, config files, systemd
-units and setup steps, in a fixed order.
+what it needs. `domus apply` makes the machine match: packages, config files, services
+(systemd or launchd) and setup steps, in a fixed order.
 
 - **Real files, synced both ways.** Tracked files are copied, not symlinked. Edit the live
   file or the repo copy; a 3-way comparison finds which side changed and never silently
   overwrites a conflict.
 - **Plan first.** `domus plan` shows exactly what `apply` would do, with diffs.
-- **Packages from pacman, apt, dnf, zypper and Flatpak**, and on Arch from the AUR with
-  the helper you choose.
+- **Packages from pacman, apt, dnf, zypper, Flatpak and Homebrew**, and on Arch from the
+  AUR with the helper you choose.
 - **Self-contained modules.** A module lists everything it needs; delete the folder and
   it is gone. `domus why` tells you which module owns a package, file or unit.
 - **Leaving stow is one command.** `domus adopt` turns stow symlinks into real files.

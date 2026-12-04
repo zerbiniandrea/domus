@@ -2,10 +2,10 @@
 
 ## What domus is
 
-A CLI that describes one Linux machine (Arch, Debian, Fedora, openSUSE) as a folder of
+A CLI that describes one machine (Arch, Debian, Fedora, openSUSE or macOS) as a folder of
 modules and makes the machine match it: packages (pacman, AUR, apt, dnf, zypper,
-flatpak), tracked config files (copied, never symlinked, synced both ways with a 3-way
-comparison), systemd units and shell steps.
+flatpak, Homebrew), tracked config files (copied, never symlinked, synced both ways with a
+3-way comparison), systemd or launchd units and shell steps.
 
 - [DESIGN.md](DESIGN.md) is the spec: resolution, the sync table, exact command
   behaviour, error messages. Read the relevant section before changing behaviour.
@@ -26,7 +26,7 @@ affected, update it too.
 | `src/graph.rs` | Enabled set and order. |
 | `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification (`sync.rs`), file ops, sudo access (`privileged.rs`), symlink adoption (`adopt.rs`). |
 | `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`), real impls and fakes. |
-| `src/backend/units/` | Everything service-manager specific, picked per scope: `UnitNaming` (unit dirs, which unit a file belongs to, templates, restarted types) and `UnitBackend` (enable, reload, restart); systemd in `systemd.rs`. |
+| `src/backend/units/` | Everything service-manager specific, picked per scope: `UnitNaming` (unit dirs, which unit a file belongs to, templates, restarted types) and `UnitBackend` (enable, reload, restart); systemd in `systemd.rs`, launchd in `launchd.rs`. |
 | `src/plan.rs` | Build the plan: pure data (`Plan`, per-phase items, `Summary`). |
 | `src/apply.rs` | Execute a plan, record and save the state. |
 | `src/cli/` | clap CLI, wiring and exit codes (`mod.rs`), rendering (`render.rs`), `fetch`, `adopt`, `why`. |

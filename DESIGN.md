@@ -1,7 +1,7 @@
 # domus — design
 
-A system/dotfiles manager for one Linux machine (Arch, Debian/Ubuntu, Fedora or
-openSUSE). The system is described as **modules** (one folder per intent). Files are **copied, not symlinked**, and
+A system/dotfiles manager for one machine: Linux (Arch, Debian/Ubuntu, Fedora or openSUSE)
+or a Mac. The system is described as **modules** (one folder per intent). Files are **copied, not symlinked**, and
 synced both ways. Every module has a `description` saying why it exists. One repo may
 describe machines of several platforms (see "Platforms"); a single-machine module needs
 none of that.
@@ -69,10 +69,8 @@ A missing os-release → ``cannot read <root>/etc/os-release to detect the platf
 macOS a non-`/` root is an error (``--root is not supported on macos (got /mnt): leave it
 at /``).
 
-domus runs on arch, debian, fedora and opensuse. macos has no package and unit backends
-yet: there every command stops right after detection with ``domus does not support macos
-yet``. The config itself is fully validated for every platform on every machine (see
-"module.toml").
+domus runs on every platform above. The config itself is fully validated for every
+platform on every machine (see "module.toml").
 
 **Where things apply.** Each package source and unit scope exists on some platforms only:
 
@@ -274,9 +272,15 @@ above). Same name declared with different sources → error naming both modules.
 | dnf     | `rpm -qa --qf '%{NAME}\n'`               | `sudo dnf install <names>` |
 | zypper  | `rpm -qa --qf '%{NAME}\n'`               | `sudo zypper install <names>` |
 | flatpak | `flatpak list --app --columns=application` | `flatpak install --user -y flathub <ids>` |
+| brew    | `brew list --formula -1`                 | `brew install <names>` |
+| cask    | `brew list --cask -1`                    | `brew install --cask <names>` |
 
-`brew` and `cask` have no backend yet (see "Platforms (planned)"); domus never gets to
-them, since it stops on macos.
+`brew` is taken from `PATH` (wherever Homebrew lives, `/opt/homebrew` or `/usr/local`) and
+never run under sudo, since Homebrew refuses root. A tap-qualified name
+(`owner/tap/name`) is installed when `brew list` shows `name`; other aliases (a formula
+listed under another name than the one installed) show as missing on every `plan`, and
+installing them again is harmless (`brew install` of an installed package only warns).
+macOS has no `--root`, so brew and cask need no skip rule.
 
 **apt.** Only packages with status `ii` (fully installed) count. Each counts both as
 `name` and `name:arch`, so a module may list `libc6` (any architecture) or `libc6:i386`
@@ -341,6 +345,30 @@ as skipped, like the AUR packages.
   preserve mode from the source. For paths outside `~` when root is `/`, writes go through
   `sudo install -D -m <mode>`; reads of unreadable files through `sudo cat`. When root is
   not `/` (tests, chroot) sudo is never used.
+- **Privileged commands per OS.** Everything run under sudo is a stock command-line tool,
+  with GNU flags on Linux and BSD flags on macOS (picked from `std::env::consts::OS`):
+
+  | Operation | Linux (GNU) | macOS (BSD) |
+  |---|---|---|
+  | kind of a path | `test -e p -o -L p`, `find p -maxdepth 0 -printf %y` | `test -e p -o -L p`, `stat -f %p p` (type bits of `st_mode`) |
+  | list a directory | `find d -mindepth 1 -printf '%y\t%P\0'` | `find d -mindepth 1 -type f -print0`, same with `-type d`, `-type l`, `! -type f ! -type d ! -type l` |
+  | read | `find p -maxdepth 0 -type f -printf %m`, `cat -- p` | `stat -f %p p` (permission bits, must be a regular file), `cat -- p` |
+  | write | `install -D -m <mode> -- src dest` | `mkdir -p -- <parent>`, `install -m <mode> -- src dest` |
+  | make a directory | `install -d -m <mode> -- d` | same |
+  | rename | `mv -T -- from to` | `mv -h -- from to` |
+  | remove a symlink | `rm -- p` | same |
+
+  Per-OS command variants were chosen over re-running domus itself under sudo (a hidden
+  internal subcommand): the variants keep Linux exactly as it was, need no protocol
+  between two domus processes and no trust in the path of the running binary, and the
+  BSD set is POSIX apart from `stat -f` and `mv -h`.
+- **macOS paths.** `/etc`, `/var` and `/tmp` are symlinks to `/private/…` on macOS. A
+  `track` entry may use either spelling: reads and writes go through the symlink, and
+  `adopt` follows a top-level symlink `/<x>` → `private/<x>` instead of reporting it as a
+  symlink above the tracked path. Paths given to `fetch`, `adopt` and `why` must be
+  spelled as in `track`. APFS is case-insensitive by default, while domus compares paths
+  case-sensitively: two `track` entries differing only in case are not reported as
+  overlapping but name the same file on the Mac. Keep one spelling.
 
 - Unit files: each file under a module's `units/<scope>/` is tracked exactly like a
   file-level `track` entry (same table, state, `plan`/`apply`/`status`/`fetch`/`adopt`,
@@ -397,6 +425,36 @@ no running manager: the files are written, the reload and restarts are listed as
 (`target is not the live system (--root …)`). If apply stops before the units phase,
 written files stay unreloaded until the next change or a manual `daemon-reload`.
 
+**launchd (macos).** A unit is a job named by its label; its file is `<label>.plist` in
+`~/Library/LaunchAgents` (`agent`) or `/Library/LaunchDaemons` (`daemon`), and domus
+assumes the file name is the plist's `Label`. Files in those folders that are not
+`*.plist`, and anything in subfolders, belong to no job. There are no templates or
+drop-ins. The domain is `gui/<uid>` for agents (the uid from `id -u`, once per backend)
+and `system` for daemons, whose actions run with `sudo` (queries without). Daemon plists
+are written through sudo, so they are owned by root, as launchd requires.
+
+- Enabled check: the job is not disabled (`launchctl print-disabled <domain>` has no
+  `"<label>" => disabled` line, or `=> true` on older macOS) **and** it is loaded
+  (`launchctl print <domain>/<label>` exits 0). A missing plist is not enabled.
+- Enable: no `<label>.plist` → ``agent unit `<label>` not found``; otherwise
+  `[sudo] launchctl enable <domain>/<label>`, then, unless the job is already loaded,
+  `[sudo] launchctl bootstrap <domain> <plist>`.
+- Reload: launchd has no `daemon-reload` (it reads a plist when the job is bootstrapped),
+  so there is no reload step and no reload line in `plan` or `apply` output; a scope whose
+  written files belong to no job plans nothing.
+- Restart, for every job whose plist was written: when it is **loaded** (`launchctl print`
+  exits 0, running or not, since a loaded job keeps its old definition until it is booted
+  out, like a waiting systemd timer), `[sudo] launchctl bootout <domain>/<label>` then
+  `[sudo] launchctl bootstrap <domain> <plist>`. `plan` shows:
+
+```
+units
+  ~ bootout and bootstrap com.me.backup (agent) if loaded
+  + enable com.me.sync (agent, sync)
+```
+
+macOS has no `--root`, so nothing is skipped for the target.
+
 ### Steps
 Run with `bash -euo pipefail -c <inline>` or `bash -euo pipefail <script>`, cwd = module
 dir, env `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR`, `DOMUS_CONFIG`,
@@ -404,8 +462,10 @@ dir, env `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR`, `DOMUS_CONFIG`,
 every apply and must be idempotent. `session` steps run only when the target is the live
 system (root `/`) **and** `WAYLAND_DISPLAY` is set and non-empty; otherwise they are reported
 as skipped. Under a non-`/` root they never run, whatever `WAYLAND_DISPLAY` says (the
-session belongs to the machine running domus, not the target). This is decided when the
-plan is built.
+session belongs to the machine running domus, not the target). On macos there is no such
+variable to go by and `--root` is always `/`: `session` steps always run, the user
+running domus being taken to be in their login session (one run over SSH runs them too).
+This is decided when the plan is built.
 
 ## State
 
@@ -428,7 +488,7 @@ Global flags:
   stderr; `DOMUS_LOG` (a tracing `EnvFilter` directive) overrides the level.
 
 Every command first checks the root (``cannot access root …``), then detects the platform
-(see "Platforms", stopping on macos for now), then loads the config. `plan`,
+(see "Platforms"), then loads the config. `plan`,
 `status`, `apply`, `fetch` and `adopt` work on the current platform only.
 
 Exit codes: `0` success / nothing to do / all in sync; `2` (`plan`, `status` only) there
@@ -502,7 +562,8 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
     `fetch --force` or `apply --force`). Bases are saved at the end (also after an error,
     for what was done).
   - On the live system, links outside `~` are replaced through sudo (`install -d`,
-    `install -D -m`, `rm`, `mv -T`); with a non-`/` root sudo is never used.
+    `install -D -m`, `rm`, `mv -T`; the BSD equivalents on macOS, see "Tracked files");
+    with a non-`/` root sudo is never used.
   - Output: one line per symlink adopted, per repo copy written, per conflict (or other
     out-of-sync state) left, per thing skipped; `Nothing to adopt.` otherwise.
     `--dry-run` (`-n`) prints the same with `would …` and writes nothing. Exit 0, or 1
@@ -535,27 +596,11 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   A module and a package may share a name (`kitty`): both sections are shown. Nothing
   matched → error, exit 1; otherwise exit 0. Colors as for the other commands.
 
-## Platforms (planned)
-
-The config side of platforms is implemented (see "Platforms" under "Config layout"): one
-repo can serve several machines (an Arch desktop, an Ubuntu laptop, a Mac), and every
-platform's blocks are validated everywhere; arch, debian, fedora and opensuse have their
-backends. What is left is macos, where domus stops until then (``domus does not support
-macos yet``):
-
-- **Package backends** for `brew` and `cask`, the platform's own managers in the
-  packages phase order (brew, then cask). Their commands and `--root` behaviour are
-  specified in "Packages" when they are added.
-- **launchd units** for `units.daemon` / `units.agent` (enable, reload, restart) and the
-  macOS side of tracked files (`units/agent/`, `units/daemon/` are already mapped to
-  `~/Library/LaunchAgents/` and `/Library/LaunchDaemons/`).
-- Lifting the `does not support macos yet` stop when they land.
-
-Deliberately left out, for simplicity: a `native` source mapping to the platform's
-manager, per-platform path remapping (`~/Library/...` vs `~/.config/...`: track both, or
-split the module), distro-specific blocks (`[platform.ubuntu]`), conditions on the init
-system, and a repo-level list of platforms.
-
 ## Not done yet
 Undoing a module (removing its packages, files or units when it is disabled or deleted),
 generated meta-packages, line edits, secrets, handlers, packaging/releases.
+
+Left out of platforms on purpose, for simplicity: a `native` source mapping to the platform's
+manager, per-platform path remapping (`~/Library/...` vs `~/.config/...`: track both, or
+split the module), distro-specific blocks (`[platform.ubuntu]`), conditions on the init
+system, and a repo-level list of platforms.

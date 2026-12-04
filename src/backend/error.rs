@@ -69,16 +69,16 @@ pub enum BackendError {
         root: PathBuf,
     },
 
-    /// `systemctl enable` was asked for a unit that has no unit file.
+    /// A unit to enable has no unit file (systemd unit, launchd plist).
     #[error("{scope} unit `{unit}` not found")]
     UnitNotFound {
-        /// The unit name.
+        /// The unit name (a launchd job's label).
         unit: String,
-        /// System or user.
+        /// Its scope.
         scope: UnitScope,
     },
 
-    /// The unit is masked: it cannot be enabled until it is unmasked.
+    /// The systemd unit is masked: it cannot be enabled until it is unmasked.
     #[error("{scope} unit `{unit}` is masked")]
     UnitMasked {
         /// The unit name.
@@ -90,14 +90,6 @@ pub enum BackendError {
     /// AUR packages are to be installed but no AUR helper is configured.
     #[error("no AUR helper configured: set `aur_helper` in domus.toml")]
     NoAurHelper,
-
-    /// The source is valid in module.toml, but domus cannot query or install it yet.
-    #[error("domus has no {0} backend yet")]
-    NoBackend(Source),
-
-    /// The unit scope is valid in module.toml, but domus cannot drive its manager yet.
-    #[error("domus has no {0} backend yet")]
-    NoUnitBackend(&'static str),
 
     /// A temporary directory could not be created.
     #[error("cannot create a temporary directory")]

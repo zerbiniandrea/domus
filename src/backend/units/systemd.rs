@@ -82,12 +82,16 @@ impl UnitNaming for Systemd {
         &RESTARTED_UNIT_TYPES
     }
 
-    fn reload_name(&self) -> &'static str {
-        "daemon-reload"
+    fn reload_name(&self) -> Option<&'static str> {
+        Some("daemon-reload")
     }
 
     fn restart_name(&self) -> &'static str {
         "try-restart"
+    }
+
+    fn active_name(&self) -> &'static str {
+        "active"
     }
 }
 

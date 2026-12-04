@@ -206,16 +206,16 @@ pub struct UnitPlan {
     pub action: UnitAction,
 }
 
-/// A reload of one service manager (`daemon-reload` for systemd) because the files phase
-/// writes unit files of its scope, followed by restarts of the affected units that are
-/// active.
+/// A reload of one service manager (`daemon-reload` for systemd, nothing for launchd)
+/// because the files phase writes unit files of its scope, followed by restarts of the
+/// affected units that are active (launchd: loaded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReloadPlan {
     /// Which manager.
     pub scope: UnitScope,
     /// The unit files written, relative to the scope's unit directory, in plan order.
     pub files: Vec<PathBuf>,
-    /// Units to `try-restart` if active, deduplicated, in plan order. A template
+    /// Units to restart if active, deduplicated, in plan order. A template
     /// (`backup@.timer`) stands for its active instances.
     pub restarts: Vec<String>,
     /// Units whose files change but whose type is not restarted (`.socket`, `.target`, …).
@@ -584,7 +584,11 @@ fn plan_reloads(modules: &[&Module], files: &[FilePlan], input: &PlanInput<'_>) 
             list.push(unit);
         }
     }
-    by_scope.into_values().collect()
+    // Without a reload step (launchd) and nothing to restart there is nothing to do.
+    by_scope
+        .into_values()
+        .filter(|r| naming(r.scope).reload_name().is_some() || !r.restarts.is_empty())
+        .collect()
 }
 
 fn plan_units(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<UnitPlan>> {
@@ -626,9 +630,11 @@ pub(crate) mod testutil {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
 
+    use crate::backend::{FakeRunner, Reply};
     use crate::files::{EntryKind, FileContent, FilesError, Privileged, Result};
     use crate::model::{
         Config, Module, ModuleName, Phase, Profile, Step, Target, TrackedPath, UnitFile, UnitScope,
+        UnitSpec,
     };
 
     /// A [`Privileged`] that must never be called (non-`/` roots never escalate).
@@ -763,6 +769,31 @@ pub(crate) mod testutil {
         module.unit_files.sort();
     }
 
+    /// launchd jobs of module `jobs`: agents `com.me.a` (loaded) and `com.me.b` (not
+    /// loaded, to enable), daemon `com.me.d` (loaded), and a stray `notes.txt` among the
+    /// agents. The runner answers uid 501.
+    pub(crate) fn launchd_world() -> (World, FakeRunner) {
+        let mut w = World::new();
+        w.config.platform = crate::model::Platform::Macos;
+        for (scope, rel) in [
+            (UnitScope::Agent, "com.me.a.plist"),
+            (UnitScope::Agent, "com.me.b.plist"),
+            (UnitScope::Agent, "notes.txt"),
+            (UnitScope::Daemon, "com.me.d.plist"),
+        ] {
+            unit_file(&mut w, "jobs", scope, rel, "<plist/>\n");
+        }
+        w.module("jobs").units.push(UnitSpec {
+            name: "com.me.b".into(),
+            scope: UnitScope::Agent,
+        });
+        let runner = FakeRunner::new().with("id -u", Reply::ok("501\n")).with(
+            "launchctl print gui/501/com.me.b",
+            Reply::exit(113, "", "Could not find service\n"),
+        );
+        (w, runner)
+    }
+
     pub(crate) fn track_home(m: &mut Module, rel: &str) {
         m.track.push(TrackedPath::Home(rel.into()));
     }
@@ -780,7 +811,7 @@ pub(crate) mod testutil {
 
 #[cfg(test)]
 mod tests {
-    use super::testutil::{NoPrivileged, World, step, track_home, unit_file};
+    use super::testutil::{NoPrivileged, World, launchd_world, step, track_home, unit_file};
     use super::*;
     use crate::backend::{FakeRunner, Reply};
     use crate::model::{PackageSpec, TrackedPath};
@@ -1468,5 +1499,40 @@ mod tests {
 
         Plan: write 7 files, enable 1 unit.
         ");
+    }
+
+    #[test]
+    fn launchd_restarts_without_reload_line() {
+        let (w, runner) = launchd_world();
+        let p = plan_with(&w, &runner, None, false);
+        assert_eq!(p.reloads.len(), 2);
+        assert_eq!(p.reloads[1].restarts, ["com.me.a", "com.me.b"]);
+        assert_eq!(p.units[0].action, UnitAction::Enable);
+        let text = crate::cli::render::plan(
+            &p,
+            crate::cli::render::RenderOptions {
+                color: false,
+                diff: false,
+            },
+        );
+        let units = &text[text.find("units").unwrap()..];
+        insta::assert_snapshot!(units, @r"
+        units
+          ~ bootout and bootstrap com.me.d (daemon) if loaded
+          ~ bootout and bootstrap com.me.a (agent) if loaded
+          ~ bootout and bootstrap com.me.b (agent) if loaded
+          + enable com.me.b (agent, jobs)
+
+        Plan: write 4 files, enable 1 unit.
+        ");
+    }
+
+    #[test]
+    fn launchd_files_without_jobs_need_nothing() {
+        let mut w = World::new();
+        unit_file(&mut w, "m", UnitScope::Agent, "notes.txt", "x");
+        let p = plan(&w);
+        assert_eq!(p.summary().writes, 1);
+        assert_eq!(p.reloads, []);
     }
 }

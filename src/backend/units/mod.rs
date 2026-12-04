@@ -7,16 +7,16 @@
 //! - [`UnitBackend`] ([`unit_backend`]): queries and actions on the target's manager,
 //!   used by `plan` and `apply`.
 //!
-//! systemd ([`Systemd`], [`Systemctl`]) is the only manager driven today; launchd
-//! (`Launchd`) has naming rules but no backend yet. Nothing outside this
-//! module knows which manager a scope belongs to.
+//! systemd ([`Systemd`], [`Systemctl`]) drives the `system` and `user` scopes, launchd
+//! (`Launchd`, `Launchctl`) the `daemon` and `agent` scopes. Nothing outside this module
+//! knows which manager a scope belongs to.
 
 mod launchd;
 mod systemd;
 
 use std::path::Path;
 
-use launchd::Launchd;
+use launchd::{Launchctl, Launchd};
 pub use systemd::{Systemctl, Systemd};
 
 use super::error::BackendError;
@@ -48,11 +48,15 @@ pub trait UnitNaming {
     fn restarted_types(&self) -> &'static [&'static str];
 
     /// Name of the step that makes the manager see changed unit files, for messages
-    /// (`daemon-reload`).
-    fn reload_name(&self) -> &'static str;
+    /// (`daemon-reload`); `None` when the manager has no such step (launchd reads a job's
+    /// file when it loads the job), so there is nothing to show.
+    fn reload_name(&self) -> Option<&'static str>;
 
     /// Name of the restart-if-active operation, for messages (`try-restart`).
     fn restart_name(&self) -> &'static str;
+
+    /// What [`UnitBackend::is_active`] checks, for messages (`active`, `loaded`).
+    fn active_name(&self) -> &'static str;
 }
 
 /// The naming rules of the manager that owns `scope`.
@@ -86,10 +90,12 @@ pub trait UnitBackend {
     /// Enables (and on the live system starts) `unit`, attached to the terminal.
     fn enable(&self, unit: &UnitSpec) -> Result<(), BackendError>;
 
-    /// Makes the manager of `scope` see changed unit files, attached to the terminal.
+    /// Makes the manager of `scope` see changed unit files, attached to the terminal (a
+    /// no-op for a manager without such a step, see [`UnitNaming::reload_name`]).
     fn reload(&self, scope: UnitScope) -> Result<(), BackendError>;
 
-    /// Whether `unit` is running.
+    /// Whether [`restart`](Self::restart) applies to `unit`: it is running (systemd) or
+    /// loaded (launchd), see [`UnitNaming::active_name`].
     fn is_active(&self, scope: UnitScope, unit: &str) -> Result<bool, BackendError>;
 
     /// The running instances of `template` (see [`UnitNaming::is_template`]).
@@ -111,7 +117,7 @@ pub fn unit_backend<'a>(
 ) -> Box<dyn UnitBackend + 'a> {
     match scope {
         UnitScope::System | UnitScope::User => Box::new(Systemctl::new(runner, target)),
-        UnitScope::Daemon | UnitScope::Agent => Box::new(launchd::NoLaunchctl),
+        UnitScope::Daemon | UnitScope::Agent => Box::new(Launchctl::new(runner, target)),
     }
 }
 

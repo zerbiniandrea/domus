@@ -193,6 +193,7 @@ pub fn scan(
         };
         let live = base.join(&rel);
         match kind_of(&live, escalation_for(target, &live, privileged))? {
+            Some(EntryKind::Symlink) if i + 1 < track_len && is_private_alias(at, i, &live) => {}
             Some(EntryKind::Symlink) if i + 1 < track_len => {
                 out.skipped.push(AdoptSkip {
                     module: module.name.clone(),
@@ -209,6 +210,20 @@ pub fn scan(
         }
     }
     Ok(())
+}
+
+/// Whether `live`, component `i` of `at`, is one of macOS's system aliases: a top-level
+/// `/<name>` symlink to `private/<name>` (`/etc`, `/var`, `/tmp`). It is followed like a
+/// directory instead of being reported, so `/etc/…` paths work as written.
+fn is_private_alias(at: &TrackedPath, i: usize, live: &Path) -> bool {
+    let (TrackedPath::Root(rel), 0) = (at, i) else {
+        return false;
+    };
+    let Some(name) = rel.components().next() else {
+        return false;
+    };
+    let alias = Path::new("private").join(name);
+    fs::read_link(live).is_ok_and(|t| t == alias || t == Path::new("/").join(&alias))
 }
 
 struct Ctx<'a> {
@@ -822,6 +837,35 @@ mod tests {
             fs::symlink_metadata(live.join(".config"))
                 .unwrap()
                 .is_symlink()
+        );
+    }
+
+    #[test]
+    fn macos_private_aliases_are_followed() {
+        // macOS: `/etc -> private/etc`; a stow link below it is adopted as usual.
+        let tmp = tempfile::tempdir().unwrap();
+        let t = target(tmp.path());
+        put(&tmp.path().join("private/etc/stow/hosts"), "h\n", 0o644);
+        symlink("private/etc", tmp.path().join("etc")).unwrap();
+        symlink("/private/var", tmp.path().join("var")).unwrap();
+        fs::create_dir_all(tmp.path().join("private/var")).unwrap();
+        symlink("stow/hosts", tmp.path().join("private/etc/hosts")).unwrap();
+        symlink("elsewhere", tmp.path().join("opt")).unwrap();
+        let mut m = module(tmp.path(), &[], &[]);
+        m.track = ["etc/hosts", "var/x", "opt/y"]
+            .map(|p| TrackedPath::Root(p.into()))
+            .to_vec();
+        let scanned = scan_all(&m, &t);
+        assert_eq!(scanned.adoptions.len(), 1);
+        assert_eq!(
+            scanned.adoptions[0].tracked,
+            TrackedPath::Root("etc/hosts".into())
+        );
+        // Any other symlink above a tracked path is still reported.
+        assert_eq!(scanned.skipped.len(), 1);
+        assert_eq!(
+            scanned.skipped[0].reason.to_string(),
+            "/opt is a symlink above the tracked path; replace it by hand"
         );
     }
 

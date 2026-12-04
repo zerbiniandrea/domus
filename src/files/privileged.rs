@@ -3,7 +3,7 @@
 //! Only used when the target is the running system (`root == /`); see
 //! [`escalation_for`].
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -48,21 +48,177 @@ pub trait Privileged {
     fn remove_symlink(&self, path: &Path) -> Result<()>;
 }
 
-/// The real [`Privileged`]: shells out to `sudo` (`find`, `cat`, `install`, `test`).
+/// The real [`Privileged`]: shells out to `sudo` (`test`, `find`, `stat`, `cat`, `install`,
+/// `mkdir`, `mv`, `rm`), with the flags of the OS it runs on ([`Tools`]).
 ///
 /// `sudo` keeps the terminal as stdin so it can prompt for a password.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Sudo;
 
+/// The flavour of the command-line tools run under `sudo`: GNU on Linux, BSD on macOS.
+/// BSD `find` has no `-printf`, `install` no `-D` and `mv` no `-T`, so the BSD commands
+/// use `stat -f %p`, one `find -print0` per entry type, `mkdir -p` + `install` and
+/// `mv -h` instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tools {
+    Gnu,
+    Bsd,
+}
+
+/// One command line, run under `sudo`.
+type Argv = Vec<OsString>;
+
+fn argv(parts: &[&OsStr]) -> Argv {
+    parts.iter().map(|&p| p.to_owned()).collect()
+}
+
+/// The kinds the BSD listing commands of [`Tools::list`] select, in order.
+const BSD_LIST_KINDS: [EntryKind; 4] = [
+    EntryKind::File,
+    EntryKind::Dir,
+    EntryKind::Symlink,
+    EntryKind::Other,
+];
+
+impl Tools {
+    /// The tools of the OS named `os` (as in [`std::env::consts::OS`]).
+    fn of(os: &str) -> Self {
+        if os == "macos" { Self::Bsd } else { Self::Gnu }
+    }
+
+    fn current() -> Self {
+        Self::of(std::env::consts::OS)
+    }
+
+    /// `stat -f %p`: the full `st_mode` in octal (`100644`), of a symlink itself.
+    fn stat(path: &Path) -> Argv {
+        argv(&[
+            "stat".as_ref(),
+            "-f".as_ref(),
+            "%p".as_ref(),
+            path.as_os_str(),
+        ])
+    }
+
+    /// Prints the type letter (GNU: `f`, `d`, `l`, …) or the `st_mode` (BSD) of `path`,
+    /// without following a symlink.
+    fn kind(self, path: &Path) -> Argv {
+        match self {
+            Self::Gnu => argv(&[
+                "find".as_ref(),
+                path.as_os_str(),
+                "-maxdepth".as_ref(),
+                "0".as_ref(),
+                "-printf".as_ref(),
+                "%y".as_ref(),
+            ]),
+            Self::Bsd => Self::stat(path),
+        }
+    }
+
+    /// GNU: one `find` printing `<type>\t<rel>\0` per entry. BSD: one `find -print0` per
+    /// entry type, in [`BSD_LIST_KINDS`] order.
+    fn list(self, dir: &Path) -> Vec<Argv> {
+        let d = dir.as_os_str();
+        let find = |tail: &[&str]| {
+            let mut a = argv(&["find".as_ref(), d, "-mindepth".as_ref(), "1".as_ref()]);
+            a.extend(tail.iter().map(OsString::from));
+            a
+        };
+        match self {
+            Self::Gnu => vec![find(&["-printf", "%y\\t%P\\0"])],
+            Self::Bsd => vec![
+                find(&["-type", "f", "-print0"]),
+                find(&["-type", "d", "-print0"]),
+                find(&["-type", "l", "-print0"]),
+                find(&[
+                    "!", "-type", "f", "!", "-type", "d", "!", "-type", "l", "-print0",
+                ]),
+            ],
+        }
+    }
+
+    /// Prints the permission bits of `path` if it is a regular file (GNU: `%m`, nothing
+    /// for another type) or its full `st_mode` (BSD, checked by the caller).
+    fn mode(self, path: &Path) -> Argv {
+        match self {
+            Self::Gnu => argv(&[
+                "find".as_ref(),
+                path.as_os_str(),
+                "-maxdepth".as_ref(),
+                "0".as_ref(),
+                "-type".as_ref(),
+                "f".as_ref(),
+                "-printf".as_ref(),
+                "%m".as_ref(),
+            ]),
+            Self::Bsd => Self::stat(path),
+        }
+    }
+
+    /// Installs `src` at `dest` with `mode`, creating missing parents. BSD `install` has
+    /// no `-D`: `mkdir -p` first, which leaves existing parents (and their modes) alone.
+    fn install(self, src: &Path, dest: &Path, mode: u32) -> Vec<Argv> {
+        let mode = OsString::from(format!("{mode:o}"));
+        let (s, d) = (src.as_os_str(), dest.as_os_str());
+        match self {
+            Self::Gnu => vec![argv(&[
+                "install".as_ref(),
+                "-D".as_ref(),
+                "-m".as_ref(),
+                &mode,
+                "--".as_ref(),
+                s,
+                d,
+            ])],
+            Self::Bsd => {
+                let parent = dest.parent().unwrap_or_else(|| Path::new("/"));
+                vec![
+                    argv(&[
+                        "mkdir".as_ref(),
+                        "-p".as_ref(),
+                        "--".as_ref(),
+                        parent.as_os_str(),
+                    ]),
+                    argv(&[
+                        "install".as_ref(),
+                        "-m".as_ref(),
+                        &mode,
+                        "--".as_ref(),
+                        s,
+                        d,
+                    ]),
+                ]
+            }
+        }
+    }
+
+    /// Renames `from` to `to`, never into `to` when it is a symlink to a directory (GNU
+    /// `mv -T`, BSD `mv -h`).
+    fn rename(self, from: &Path, to: &Path) -> Argv {
+        let flag = match self {
+            Self::Gnu => "-T",
+            Self::Bsd => "-h",
+        };
+        argv(&[
+            "mv".as_ref(),
+            flag.as_ref(),
+            "--".as_ref(),
+            from.as_os_str(),
+            to.as_os_str(),
+        ])
+    }
+}
+
 impl Sudo {
-    fn shown(args: &[&OsStr]) -> String {
+    fn shown(args: &[OsString]) -> String {
         std::iter::once("sudo".into())
             .chain(args.iter().map(|a| a.to_string_lossy()))
             .collect::<Vec<_>>()
             .join(" ")
     }
 
-    fn run(args: &[&OsStr]) -> Result<std::process::Output> {
+    fn run(args: &[OsString]) -> Result<std::process::Output> {
         Command::new("sudo")
             .args(args)
             .env("LC_ALL", "C")
@@ -74,7 +230,7 @@ impl Sudo {
             })
     }
 
-    fn checked(args: &[&OsStr]) -> Result<Vec<u8>> {
+    fn checked(args: &[OsString]) -> Result<Vec<u8>> {
         let out = Self::run(args)?;
         if out.status.success() {
             return Ok(out.stdout);
@@ -99,12 +255,23 @@ fn kind_from_find(c: u8) -> EntryKind {
     }
 }
 
-fn parse_mode(raw: &[u8], path: &Path) -> Result<u32> {
+/// The kind encoded in the file-type bits of an `st_mode`.
+fn kind_from_mode(mode: u32) -> EntryKind {
+    match mode & 0o170_000 {
+        0o100_000 => EntryKind::File,
+        0o040_000 => EntryKind::Dir,
+        0o120_000 => EntryKind::Symlink,
+        _ => EntryKind::Other,
+    }
+}
+
+/// The octal number printed by `command` (`find -printf %m`, `stat -f %p`).
+fn parse_octal(raw: &[u8], command: &[OsString]) -> Result<u32> {
     std::str::from_utf8(raw)
         .ok()
         .and_then(|s| u32::from_str_radix(s.trim(), 8).ok())
         .ok_or_else(|| FilesError::Command {
-            command: format!("sudo find {} -printf %m", path.display()),
+            command: Sudo::shown(command),
             message: format!("unexpected output {:?}", String::from_utf8_lossy(raw)),
         })
 }
@@ -121,105 +288,103 @@ fn parse_listing(raw: &[u8]) -> Vec<(PathBuf, EntryKind)> {
         .collect()
 }
 
+/// Parses `find <dir> … -print0` output into paths relative to `dir`, all of `kind`.
+fn parse_print0(raw: &[u8], dir: &Path, kind: EntryKind) -> Vec<(PathBuf, EntryKind)> {
+    raw.split(|&b| b == 0)
+        .filter_map(|path| Path::new(OsStr::from_bytes(path)).strip_prefix(dir).ok())
+        .filter(|rel| !rel.as_os_str().is_empty())
+        .map(|rel| (rel.to_path_buf(), kind))
+        .collect()
+}
+
 impl Privileged for Sudo {
     fn kind(&self, path: &Path) -> Result<Option<EntryKind>> {
         let p = path.as_os_str();
-        let exists = Self::run(&[
+        let exists = Self::run(&argv(&[
             "test".as_ref(),
             "-e".as_ref(),
             p,
             "-o".as_ref(),
             "-L".as_ref(),
             p,
-        ])?;
+        ]))?;
         if !exists.status.success() {
             return Ok(None);
         }
-        let out = Self::checked(&[
-            "find".as_ref(),
-            p,
-            "-maxdepth".as_ref(),
-            "0".as_ref(),
-            "-printf".as_ref(),
-            "%y".as_ref(),
-        ])?;
-        Ok(out.first().map(|&c| kind_from_find(c)))
+        let tools = Tools::current();
+        let cmd = tools.kind(path);
+        let out = Self::checked(&cmd)?;
+        Ok(match tools {
+            Tools::Gnu => out.first().map(|&c| kind_from_find(c)),
+            Tools::Bsd => Some(kind_from_mode(parse_octal(&out, &cmd)?)),
+        })
     }
 
     fn list(&self, dir: &Path) -> Result<Vec<(PathBuf, EntryKind)>> {
-        let out = Self::checked(&[
-            "find".as_ref(),
-            dir.as_os_str(),
-            "-mindepth".as_ref(),
-            "1".as_ref(),
-            "-printf".as_ref(),
-            "%y\\t%P\\0".as_ref(),
-        ])?;
-        Ok(parse_listing(&out))
+        let tools = Tools::current();
+        let cmds = tools.list(dir);
+        if tools == Tools::Gnu {
+            return cmds
+                .iter()
+                .map(|cmd| Ok(parse_listing(&Self::checked(cmd)?)))
+                .collect::<Result<Vec<_>>>()
+                .map(|lists| lists.concat());
+        }
+        let mut all = Vec::new();
+        for (cmd, kind) in cmds.iter().zip(BSD_LIST_KINDS) {
+            all.extend(parse_print0(&Self::checked(cmd)?, dir, kind));
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(all)
     }
 
     fn read(&self, path: &Path) -> Result<FileContent> {
-        let p = path.as_os_str();
-        let mode = Self::checked(&[
-            "find".as_ref(),
-            p,
-            "-maxdepth".as_ref(),
-            "0".as_ref(),
-            "-type".as_ref(),
-            "f".as_ref(),
-            "-printf".as_ref(),
-            "%m".as_ref(),
-        ])?;
-        if mode.is_empty() {
+        let tools = Tools::current();
+        let cmd = tools.mode(path);
+        let raw = Self::checked(&cmd)?;
+        let mode = match tools {
+            Tools::Gnu if raw.is_empty() => None,
+            Tools::Gnu => Some(parse_octal(&raw, &cmd)?),
+            Tools::Bsd => {
+                let st_mode = parse_octal(&raw, &cmd)?;
+                (kind_from_mode(st_mode) == EntryKind::File).then_some(st_mode & 0o7777)
+            }
+        };
+        let Some(mode) = mode else {
             return Err(FilesError::NotRegularFile {
                 path: path.to_path_buf(),
             });
-        }
-        let mode = parse_mode(&mode, path)?;
-        let data = Self::checked(&["cat".as_ref(), "--".as_ref(), p])?;
+        };
+        let data = Self::checked(&argv(&["cat".as_ref(), "--".as_ref(), path.as_os_str()]))?;
         Ok(FileContent::new(data, mode))
     }
 
     fn install(&self, src: &Path, dest: &Path, mode: u32) -> Result<()> {
-        let mode = format!("{mode:o}");
-        Self::checked(&[
-            "install".as_ref(),
-            "-D".as_ref(),
-            "-m".as_ref(),
-            mode.as_ref(),
-            "--".as_ref(),
-            src.as_os_str(),
-            dest.as_os_str(),
-        ])
-        .map(drop)
+        for cmd in Tools::current().install(src, dest, mode) {
+            Self::checked(&cmd)?;
+        }
+        Ok(())
     }
 
     fn make_dir(&self, dir: &Path, mode: u32) -> Result<()> {
-        let mode = format!("{mode:o}");
-        Self::checked(&[
+        let mode = OsString::from(format!("{mode:o}"));
+        Self::checked(&argv(&[
             "install".as_ref(),
             "-d".as_ref(),
             "-m".as_ref(),
-            mode.as_ref(),
+            &mode,
             "--".as_ref(),
             dir.as_os_str(),
-        ])
+        ]))
         .map(drop)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        Self::checked(&[
-            "mv".as_ref(),
-            "-T".as_ref(),
-            "--".as_ref(),
-            from.as_os_str(),
-            to.as_os_str(),
-        ])
-        .map(drop)
+        Self::checked(&Tools::current().rename(from, to)).map(drop)
     }
 
     fn remove_symlink(&self, path: &Path) -> Result<()> {
-        Self::checked(&["rm".as_ref(), "--".as_ref(), path.as_os_str()]).map(drop)
+        Self::checked(&argv(&["rm".as_ref(), "--".as_ref(), path.as_os_str()])).map(drop)
     }
 }
 
@@ -270,7 +435,90 @@ mod tests {
                 (PathBuf::from("fifo"), EntryKind::Other),
             ]
         );
-        assert_eq!(parse_mode(b"4755\n", Path::new("/x")).unwrap(), 0o4755);
-        assert!(parse_mode(b"zz", Path::new("/x")).is_err());
+        let cmd = Tools::Gnu.mode(Path::new("/x"));
+        assert_eq!(parse_octal(b"4755\n", &cmd).unwrap(), 0o4755);
+        assert_eq!(
+            parse_octal(b"zz", &cmd).unwrap_err().to_string(),
+            "`sudo find /x -maxdepth 0 -type f -printf %m` failed: unexpected output \"zz\""
+        );
+    }
+
+    #[test]
+    fn parses_bsd_stat_and_find() {
+        let cmd = Tools::Bsd.mode(Path::new("/x"));
+        let st_mode = parse_octal(b"104755\n", &cmd).unwrap();
+        assert_eq!(kind_from_mode(st_mode), EntryKind::File);
+        assert_eq!(st_mode & 0o7777, 0o4755);
+        assert_eq!(kind_from_mode(0o40_755), EntryKind::Dir);
+        assert_eq!(kind_from_mode(0o120_755), EntryKind::Symlink);
+        assert_eq!(kind_from_mode(0o10_644), EntryKind::Other);
+        let raw = b"/etc/ssh/a b\0/etc/ssh/sub/c\0";
+        assert_eq!(
+            parse_print0(raw, Path::new("/etc/ssh"), EntryKind::File),
+            vec![
+                (PathBuf::from("a b"), EntryKind::File),
+                (PathBuf::from("sub/c"), EntryKind::File),
+            ]
+        );
+        assert_eq!(parse_print0(b"", Path::new("/d"), EntryKind::Dir), vec![]);
+    }
+
+    fn lines(cmds: &[Argv]) -> Vec<String> {
+        cmds.iter().map(|c| Sudo::shown(c)).collect()
+    }
+
+    #[test]
+    fn command_choice_per_os() {
+        assert_eq!(Tools::of("linux"), Tools::Gnu);
+        assert_eq!(Tools::of("macos"), Tools::Bsd);
+        let (src, dest, dir) = (
+            Path::new("/tmp/s"),
+            Path::new("/etc/a/b"),
+            Path::new("/etc/d"),
+        );
+
+        let gnu = Tools::Gnu;
+        assert_eq!(
+            lines(&[gnu.kind(dest), gnu.mode(dest), gnu.rename(src, dest)]),
+            [
+                "sudo find /etc/a/b -maxdepth 0 -printf %y",
+                "sudo find /etc/a/b -maxdepth 0 -type f -printf %m",
+                "sudo mv -T -- /tmp/s /etc/a/b",
+            ]
+        );
+        assert_eq!(
+            lines(&gnu.list(dir)),
+            ["sudo find /etc/d -mindepth 1 -printf %y\\t%P\\0"]
+        );
+        assert_eq!(
+            lines(&gnu.install(src, dest, 0o644)),
+            ["sudo install -D -m 644 -- /tmp/s /etc/a/b"]
+        );
+
+        let bsd = Tools::Bsd;
+        assert_eq!(
+            lines(&[bsd.kind(dest), bsd.mode(dest), bsd.rename(src, dest)]),
+            [
+                "sudo stat -f %p /etc/a/b",
+                "sudo stat -f %p /etc/a/b",
+                "sudo mv -h -- /tmp/s /etc/a/b",
+            ]
+        );
+        assert_eq!(
+            lines(&bsd.list(dir)),
+            [
+                "sudo find /etc/d -mindepth 1 -type f -print0",
+                "sudo find /etc/d -mindepth 1 -type d -print0",
+                "sudo find /etc/d -mindepth 1 -type l -print0",
+                "sudo find /etc/d -mindepth 1 ! -type f ! -type d ! -type l -print0",
+            ]
+        );
+        assert_eq!(
+            lines(&bsd.install(src, dest, 0o4755)),
+            [
+                "sudo mkdir -p -- /etc/a",
+                "sudo install -m 4755 -- /tmp/s /etc/a/b",
+            ]
+        );
     }
 }

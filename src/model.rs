@@ -49,12 +49,6 @@ impl Platform {
         }
     }
 
-    /// Whether domus has the backends to run here. On the others every command stops
-    /// right after detection.
-    pub fn is_supported(self) -> bool {
-        !matches!(self, Self::Macos)
-    }
-
     /// The package sources that exist here.
     pub fn sources(self) -> Vec<Source> {
         Source::ALL

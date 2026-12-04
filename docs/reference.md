@@ -140,9 +140,8 @@ left alone; replace it by hand.
 
 One repo can describe machines of several platforms: `arch`, `debian` (Ubuntu, Mint…),
 `fedora`, `opensuse` and `macos`. domus detects the platform (from `/etc/os-release` on
-Linux) and applies only what belongs to it. It runs on arch, debian, fedora and opensuse;
-on macos it stops with `domus does not support macos yet`, but the config for it is
-already checked on every machine, so a mistake in the macOS part fails on your Arch
+Linux) and applies only what belongs to it. The config for every platform is checked on
+every machine, so a mistake in the macOS part fails on your Arch
 desktop too.
 
 Package sources and unit scopes exist where their tool does: `pacman` and `aur` on arch,
@@ -187,5 +186,25 @@ up. With `--root`, dnf and zypper install into that root (`dnf --installroot`,
 `zypper --root`); apt packages, like AUR and flatpak ones, are listed as skipped.
 
 Phases run in order: prepare steps → packages (the platform's manager: pacman, apt, dnf
-or zypper; then the AUR helper build if needed, AUR, flatpak) → files → system steps → units (daemon-reload and restarts for changed unit
+zypper, or brew then cask on macOS; then the AUR helper build if needed, AUR, flatpak) → files → system steps → units (daemon-reload and restarts for changed unit
 files, then enables) → session steps.
+
+## macOS
+
+- **Packages:** `brew = [...]` (formulae) and `cask = [...]` (apps), installed with
+  `brew install` / `brew install --cask`. `brew` must be on `PATH`; domus never runs it
+  with sudo. Tap formulae may be written `owner/tap/name`.
+- **Jobs:** launchd plists go in `units/agent/` (↔ `~/Library/LaunchAgents/`) or
+  `units/daemon/` (↔ `/Library/LaunchDaemons/`), named `<label>.plist` after the plist's
+  `Label`. `[units] agent = ["com.me.backup"]` (labels, without `.plist`) are enabled
+  with `launchctl enable` and loaded with `launchctl bootstrap` (`gui/<uid>` for agents,
+  `system` with sudo for daemons). When `apply` writes a plist of a loaded job it runs
+  `launchctl bootout` and `bootstrap` again, so the new plist takes effect; there is no
+  daemon-reload. `plan` shows `~ bootout and bootstrap com.me.backup (agent) if loaded`.
+- **Files:** `/etc`, `/var` and `/tmp` are symlinks to `/private/…`; track `/etc/hosts` or
+  `/private/etc/hosts`, both work, but pass the same spelling to `fetch`, `adopt` and
+  `why`. The disk is case-insensitive by default: don't track one path under two
+  spellings (`~/.Config` and `~/.config`), domus would not see the overlap.
+- **Session steps** always run (there is no `WAYLAND_DISPLAY` to check): `defaults write`
+  and `killall Dock` belong there.
+- `--root` is not supported on macOS.

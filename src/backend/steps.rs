@@ -41,8 +41,13 @@ impl<'a> StepContext<'a> {
         }
     }
 
-    /// Why a step of `phase` would be skipped in this context, if it would.
+    /// Why a step of `phase` would be skipped in this context, if it would. On macOS there
+    /// is no display variable to go by: the user running domus on the live system is
+    /// taken to be in their session.
     pub fn skip_reason(&self, phase: Phase) -> Option<String> {
+        if self.platform == Platform::Macos {
+            return None;
+        }
         let has_session = self
             .wayland_display
             .as_ref()
@@ -225,6 +230,27 @@ mod tests {
             assert!(ctx.skip_reason(Phase::System).is_none());
         }
         assert_eq!(fake.command_lines(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn session_step_runs_on_macos_without_wayland() {
+        let target = target();
+        let fake = FakeRunner::new();
+        let ctx = StepContext {
+            platform: Platform::Macos,
+            wayland_display: None,
+            ..ctx(&fake, &target)
+        };
+        assert_eq!(ctx.skip_reason(Phase::Session), None);
+        let outcome = run_step(
+            &module(Path::new("/m")),
+            Phase::Session,
+            &Step::Inline("true".into()),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(outcome, StepOutcome::Ran);
+        assert_eq!(fake.command_lines(), ["bash -euo pipefail -c true"]);
     }
 
     #[test]

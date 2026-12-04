@@ -198,23 +198,29 @@ fn package_item(o: &mut Out, p: &PackagePlan) {
     }
 }
 
-/// `daemon-reload (user): a.timer, b.service changed`, then one line per restart.
+/// `daemon-reload (user): a.timer, b.service changed` (nothing for a manager without a
+/// reload step), then one line per restart.
 fn reload_items(o: &mut Out, r: &ReloadPlan) {
     let scope = r.scope;
     let naming = naming(scope);
-    let (reload, restart) = (naming.reload_name(), naming.restart_name());
+    let restart = naming.restart_name();
     let files = join_display(r.files.iter().map(|f| f.display()));
-    let what = format!("{reload} ({scope}): {files} changed");
+    let what = format!(
+        "{} ({scope}): {files} changed",
+        naming.reload_name().unwrap_or("reload")
+    );
     if let Some(reason) = &r.skip {
         o.item("-", Paint::Dim, &format!("{what} (skipped: {reason})"));
         return;
     }
-    o.item("~", Paint::Cyan, &what);
+    if naming.reload_name().is_some() {
+        o.item("~", Paint::Cyan, &what);
+    }
     for unit in &r.restarts {
         let text = if naming.is_template(unit) {
             format!("{restart} active instances of {unit} ({scope})")
         } else {
-            format!("{restart} {unit} ({scope}) if active")
+            format!("{restart} {unit} ({scope}) if {}", naming.active_name())
         };
         o.item("~", Paint::Cyan, &text);
     }

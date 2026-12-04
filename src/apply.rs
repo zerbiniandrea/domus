@@ -25,7 +25,7 @@ pub struct ApplyContext<'a> {
     pub config: &'a Config,
     /// Where domus operates.
     pub target: &'a Target,
-    /// Runs installs, `systemctl` and steps.
+    /// Runs installs, the service managers and steps.
     pub runner: &'a dyn CommandRunner,
     /// Escalation for writing system files on the live system.
     pub privileged: &'a dyn Privileged,
@@ -242,19 +242,22 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Reload of one manager (`daemon-reload`), then a restart (`try-restart`) of each
-    /// affected unit that is active (for a template: each active instance).
+    /// Reload of one manager (`daemon-reload`; none for launchd), then a restart
+    /// (`try-restart`, launchd: `bootout` + `bootstrap`) of each affected unit that is
+    /// active (for a template: each active instance).
     fn reload(&mut self, r: &ReloadPlan) -> Result<()> {
         let scope = r.scope;
         let naming = naming(scope);
-        let reload = naming.reload_name();
         if let Some(reason) = &r.skip {
+            let reload = naming.reload_name().unwrap_or("reload");
             self.say(format_args!(
                 "==> skipping {reload} of {scope} units: {reason}"
             ))?;
             return Ok(());
         }
-        self.say(format_args!("==> reloading {scope} units ({reload})"))?;
+        if let Some(reload) = naming.reload_name() {
+            self.say(format_args!("==> reloading {scope} units ({reload})"))?;
+        }
         let backend = unit_backend(scope, self.ctx.runner, self.ctx.target);
         backend
             .reload(scope)
@@ -292,7 +295,7 @@ mod tests {
     use crate::model::{
         ModuleName, PackageSpec, Phase, Platform, Source, TrackedPath, UnitScope, UnitSpec,
     };
-    use crate::plan::testutil::{NoPrivileged, World, step, track_home, unit_file};
+    use crate::plan::testutil::{NoPrivileged, World, launchd_world, step, track_home, unit_file};
     use crate::plan::{PlanInput, build};
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
@@ -1024,5 +1027,45 @@ mod tests {
              ==> restarting user unit backup@wow.timer\n\
              ==> enabling user unit backup@wow.timer (m)\n"
         );
+    }
+
+    #[test]
+    fn launchd_jobs_are_booted_out_and_bootstrapped_then_enabled() {
+        let (w, runner) = launchd_world();
+        let o = plan_and_apply(&w, &runner, false);
+        let applied = o.result.unwrap();
+        assert_eq!(applied.files, 4);
+        assert_eq!(applied.restarts, 2);
+        assert_eq!(applied.units, 1);
+        let agents = w.live_path("Library/LaunchAgents").display().to_string();
+        let daemons = w.root().join("Library/LaunchDaemons").display().to_string();
+        let lines: Vec<String> = runner
+            .command_lines()
+            .into_iter()
+            .skip_while(|l| l != "launchctl print system/com.me.d")
+            // Each backend asks for the uid once.
+            .filter(|l| l != "id -u")
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "launchctl print system/com.me.d".to_owned(),
+                "sudo launchctl bootout system/com.me.d".to_owned(),
+                format!("sudo launchctl bootstrap system {daemons}/com.me.d.plist"),
+                "launchctl print gui/501/com.me.a".to_owned(),
+                "launchctl bootout gui/501/com.me.a".to_owned(),
+                format!("launchctl bootstrap gui/501 {agents}/com.me.a.plist"),
+                "launchctl print gui/501/com.me.b".to_owned(),
+                "launchctl enable gui/501/com.me.b".to_owned(),
+                "launchctl print gui/501/com.me.b".to_owned(),
+                format!("launchctl bootstrap gui/501 {agents}/com.me.b.plist"),
+            ]
+        );
+        assert!(o.out.ends_with(
+            "==> restarting daemon unit com.me.d\n\
+             ==> restarting agent unit com.me.a\n\
+             ==> enabling agent unit com.me.b (jobs)\n"
+        ));
+        assert!(!o.out.contains("reloading"), "{}", o.out);
     }
 }

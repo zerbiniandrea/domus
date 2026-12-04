@@ -1,5 +1,6 @@
-//! Package backends: pacman, AUR (through the configured helper), apt, dnf, zypper and
-//! flatpak, the desired-set computation, and bootstrapping the AUR helper.
+//! Package backends: pacman, AUR (through the configured helper), apt, dnf, zypper,
+//! flatpak and Homebrew (formulae and casks), the desired-set computation, and
+//! bootstrapping the AUR helper.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -82,25 +83,8 @@ pub fn package_backend<'a>(
         Source::Apt => Box::new(Apt::new(runner, target)),
         Source::Dnf => Box::new(Dnf::new(runner, target)),
         Source::Zypper => Box::new(Zypper::new(runner, target)),
-        source @ (Source::Brew | Source::Cask) => Box::new(NoBackend(source)),
-    }
-}
-
-/// A source domus validates in module.toml but cannot query or install yet. Not reached
-/// in practice: domus stops on the platforms of these sources before planning.
-struct NoBackend(Source);
-
-impl PackageBackend for NoBackend {
-    fn source(&self) -> Source {
-        self.0
-    }
-
-    fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
-        Err(BackendError::NoBackend(self.0))
-    }
-
-    fn install(&self, _names: &[String]) -> Result<(), BackendError> {
-        Err(BackendError::NoBackend(self.0))
+        Source::Brew => Box::new(Homebrew::new(runner, false)),
+        Source::Cask => Box::new(Homebrew::new(runner, true)),
     }
 }
 
@@ -429,6 +413,65 @@ impl PackageBackend for Zypper<'_> {
         };
         let cmd = cmd.arg("install").args(names);
         checked_interactive(self.runner, &cmd)
+    }
+}
+
+/// Homebrew formulae (`brew`) or casks (`cask`), on macOS. `brew` comes from `PATH` and
+/// never runs under sudo (Homebrew refuses root).
+///
+/// `brew list --formula -1` / `brew install <names>`; for casks `brew list --cask -1` /
+/// `brew install --cask <names>`. A tap-qualified name (`owner/tap/name`) counts as
+/// installed when `brew list` shows `name`.
+#[derive(Clone, Copy)]
+pub struct Homebrew<'a> {
+    runner: &'a dyn CommandRunner,
+    cask: bool,
+}
+
+impl<'a> Homebrew<'a> {
+    /// A Homebrew backend for casks (`cask`) or formulae.
+    pub fn new(runner: &'a dyn CommandRunner, cask: bool) -> Self {
+        Self { runner, cask }
+    }
+}
+
+impl PackageBackend for Homebrew<'_> {
+    fn source(&self) -> Source {
+        if self.cask {
+            Source::Cask
+        } else {
+            Source::Brew
+        }
+    }
+
+    fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
+        let kind = if self.cask { "--cask" } else { "--formula" };
+        let cmd = Cmd::new("brew").args(["list", kind, "-1"]);
+        Ok(parse_lines(&checked_output(self.runner, &cmd)?.stdout))
+    }
+
+    fn install(&self, names: &[String]) -> Result<(), BackendError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let cmd = Cmd::new("brew").arg("install");
+        let cmd = if self.cask { cmd.arg("--cask") } else { cmd };
+        checked_interactive(self.runner, &cmd.args(names))
+    }
+
+    fn missing(&self, wanted: &BTreeSet<String>) -> Result<Vec<String>, BackendError> {
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let installed = self.installed()?;
+        Ok(wanted
+            .iter()
+            .filter(|name| {
+                let short = name.rsplit('/').next().unwrap_or(name);
+                !installed.contains(short)
+            })
+            .cloned()
+            .collect())
     }
 }
 
@@ -817,6 +860,66 @@ mod tests {
         r"dpkg-query -W '--showformat=${db:Status-Abbrev} ${Package}:${Architecture}\n'";
 
     #[test]
+    fn brew_commands() {
+        let target = live();
+        let fake = FakeRunner::new().with("brew list --formula -1", Reply::ok("git\nripgrep\n\n"));
+        let brew = package_backend(Source::Brew, &fake, &target, None);
+        assert_eq!(brew.source(), Source::Brew);
+        assert_eq!(
+            brew.missing(&set(&["git", "fd", "me/tap/ripgrep"]))
+                .unwrap(),
+            names(&["fd"])
+        );
+        brew.install(&names(&["fd", "jq"])).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            ["brew list --formula -1", "brew install fd jq"]
+        );
+        let calls = fake.invocations();
+        assert!(!calls[0].interactive);
+        assert!(calls[1].interactive);
+    }
+
+    #[test]
+    fn cask_commands() {
+        let target = live();
+        let fake = FakeRunner::new().with("brew list --cask -1", Reply::ok("kitty\n"));
+        let cask = package_backend(Source::Cask, &fake, &target, None);
+        assert_eq!(cask.source(), Source::Cask);
+        assert_eq!(
+            cask.missing(&set(&["kitty", "firefox"])).unwrap(),
+            names(&["firefox"])
+        );
+        cask.install(&names(&["firefox"])).unwrap();
+        cask.install(&[]).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            ["brew list --cask -1", "brew install --cask firefox"]
+        );
+        assert!(fake.invocations()[1].interactive);
+    }
+
+    #[test]
+    fn brew_failures_carry_command_and_stderr() {
+        let target = live();
+        let fake = FakeRunner::new()
+            .with(
+                "brew list --formula -1",
+                Reply::exit(1, "", "Error: boom\n"),
+            )
+            .with("brew install nope", Reply::exit(1, "", ""));
+        let brew = package_backend(Source::Brew, &fake, &target, None);
+        assert_eq!(
+            brew.missing(&set(&["git"])).unwrap_err().to_string(),
+            "`brew list --formula -1` failed (exit code 1):\nError: boom"
+        );
+        assert_eq!(
+            brew.install(&names(&["nope"])).unwrap_err().to_string(),
+            "`brew install nope` failed (exit code 1)"
+        );
+    }
+
+    #[test]
     fn apt_live_commands_and_status_parsing() {
         let target = live();
         let fake = FakeRunner::new().with(
@@ -953,23 +1056,6 @@ mod tests {
                 "zypper --root /mnt install kitty"
             ]
         );
-    }
-
-    #[test]
-    fn sources_without_a_backend_fail_clearly() {
-        let target = live();
-        let fake = FakeRunner::new();
-        let brew = package_backend(Source::Brew, &fake, &target, None);
-        assert_eq!(brew.source(), Source::Brew);
-        assert_eq!(
-            brew.missing(&set(&["git"])).unwrap_err().to_string(),
-            "domus has no brew backend yet"
-        );
-        assert_eq!(
-            brew.install(&names(&["git"])).unwrap_err().to_string(),
-            "domus has no brew backend yet"
-        );
-        assert_eq!(fake.command_lines(), Vec::<String>::new());
     }
 
     #[test]
