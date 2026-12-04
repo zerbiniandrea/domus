@@ -1,7 +1,11 @@
 name: CI
+# Files nothing builds or tests. docs/** is not here: `domus guide` embeds docs/src.
 on:
-  push: { branches: [main] }
-  pull_request: {}
+  push:
+    branches: [main]
+    paths-ignore: [README.md, 'LICENSE-*', 'assets/**']
+  pull_request:
+    paths-ignore: [README.md, 'LICENSE-*', 'assets/**']
 permissions: { contents: read }
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
