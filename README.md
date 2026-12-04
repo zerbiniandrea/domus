@@ -41,11 +41,19 @@ packages with **pacman, the AUR, apt, dnf, zypper, Flatpak and Homebrew**.
 
 ## Install
 
-Requires Rust 1.100 or newer.
+On Linux (x86_64, aarch64; any supported distro) and macOS (Intel, Apple silicon):
 
 ```sh
-git clone https://github.com/zerbiniandrea/domus
-cargo install --path domus --locked
+curl -LsSf https://github.com/zerbiniandrea/domus/releases/latest/download/domus-installer.sh | sh
+```
+
+It installs the binary to `~/.local/bin`; run it again to update. Binaries are also on the
+[releases page](https://github.com/zerbiniandrea/domus/releases).
+
+From source (Rust 1.100 or newer):
+
+```sh
+cargo install --git https://github.com/zerbiniandrea/domus --locked
 ```
 
 ## Quick start
