@@ -116,7 +116,8 @@ pub enum Command {
     /// Make a folder this machine's config: create it if it has no domus.toml, then
     /// register it
     Init {
-        /// The config folder [default: the current directory]
+        /// The config folder, or a git URL to clone the config from [default: the current
+        /// directory]
         dir: Option<PathBuf>,
         /// Do not ask: create the config, its AGENTS.md and git repository, switch from
         /// another registered one

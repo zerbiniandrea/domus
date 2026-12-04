@@ -98,7 +98,8 @@ cargo install --git https://github.com/zerbiniandrea/domus --locked
 ```
 
 To start, run `domus init` in an empty folder (say `~/domus`): it makes that folder this
-machine's config.
+machine's config. On another machine, `domus init <your repo's git URL>` clones it and
+does the same.
 
 ## Commands
 

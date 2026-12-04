@@ -71,7 +71,8 @@ pub struct InitInput<'a> {
     pub target: &'a Target,
     /// The working directory, absolute.
     pub cwd: &'a Path,
-    /// The folder given on the command line, relative to `cwd`; `None` offers `cwd`.
+    /// The folder given on the command line, relative to `cwd`, or a git URL to clone;
+    /// `None` offers `cwd`.
     pub dir: Option<&'a Path>,
     /// What to do about a missing `AGENTS.md`.
     pub agents: Agents,
@@ -150,7 +151,10 @@ fn register(target: &Target, dir: &Path) -> Result<()> {
 pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<()> {
     let previous = registered(input.target)?;
     let dir = &match input.dir {
-        Some(dir) => input.cwd.join(dir),
+        Some(arg) => match arg.to_str().filter(|a| is_git_url(a)) {
+            Some(url) => clone(input, url, ask, out)?,
+            None => input.cwd.join(arg),
+        },
         None => choose_dir(input, ask, out)?,
     };
     let shown = dir.display();
@@ -187,8 +191,8 @@ pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Re
             && git_available(input.runner)
             && ask.ask("Set up a git repository in it (`git init`)?", true)?;
         create(dir, agents, out)?;
-        if git {
-            git_init(input.runner, dir, out)?;
+        if git && git_init(input.runner, dir, out)? {
+            add_remote(input.runner, dir, ask, out)?;
         }
     }
     // Registered symlink-free, as the lookup from a working directory sees it.
@@ -255,16 +259,113 @@ fn choose_dir(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> 
         "domus will set up a config in {} (the current directory{note}).",
         cwd.display()
     )?;
-    let answer = ask.line("Press Enter to use it, or type another folder:")?;
+    let answer = ask.line(
+        "Press Enter to use it, type another folder, or paste a git URL to clone your config:",
+    )?;
     let answer = answer.trim();
+    if is_git_url(answer) {
+        return clone(input, answer, ask, out);
+    }
+    resolve(input, answer, cwd)
+}
+
+/// A folder typed at a prompt: empty is `default`, `~` and `~/…` are in the home folder,
+/// anything else is relative to the working directory.
+fn resolve(input: &InitInput<'_>, answer: &str, default: &Path) -> Result<PathBuf> {
+    let home = home_in_root(input.target)?;
     Ok(match answer {
-        "" => cwd.to_path_buf(),
+        "" => default.to_path_buf(),
         "~" => home,
         _ => match answer.strip_prefix("~/") {
             Some(rest) => home.join(rest),
-            None => cwd.join(answer),
+            None => input.cwd.join(answer),
         },
     })
+}
+
+/// Whether `s` names a git repository rather than a folder, by git's own rule: a
+/// `<scheme>://` URL, or the scp-like `[user@]host:path`, with no `/` before the first `:`.
+fn is_git_url(s: &str) -> bool {
+    if s.contains("://") {
+        return true;
+    }
+    s.split_once(':')
+        .is_some_and(|(host, path)| !host.is_empty() && !host.contains('/') && !path.is_empty())
+}
+
+/// The folder `git clone` would make for `url`: its last path part, without `.git`.
+fn repo_name(url: &str) -> &str {
+    let path = url.trim_end_matches('/');
+    let last = path.rsplit(['/', ':']).next().unwrap_or(path);
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    if name.is_empty() { "config" } else { name }
+}
+
+/// Clones `url` into a folder the user confirms (default: `<cwd>/<repo name>`), and
+/// returns it. The clone must have a `domus.toml` at its root.
+fn clone(
+    input: &InitInput<'_>,
+    url: &str,
+    ask: &mut dyn Ask,
+    out: &mut dyn Write,
+) -> Result<PathBuf> {
+    if !git_available(input.runner) {
+        bail!(
+            "cloning {url} needs git: install it, or clone the repository yourself and run `domus init <folder>`"
+        );
+    }
+    let default = input.cwd.join(repo_name(url));
+    let answer = ask.line(&format!(
+        "Clone into {}? Press Enter, or type another folder:",
+        default.display()
+    ))?;
+    let dir = resolve(input, answer.trim(), &default)?;
+    // On the terminal, so git can show progress and ask for a passphrase or password.
+    let cmd = Cmd::new("git").args(["clone", "--"]).arg(url).arg(&dir);
+    let status = input.runner.interactive(&cmd)?;
+    if !status.success() {
+        bail!("`{cmd}` failed ({status})");
+    }
+    writeln!(out, "cloned {url} into {}", dir.display())?;
+    if !dir.join(PROFILE_FILE).is_file() {
+        bail!(
+            "{} has no {PROFILE_FILE} at its root, so it is not a domus config: if the config \
+             is in a subfolder, run `domus init <that folder>`",
+            dir.display()
+        );
+    }
+    Ok(dir)
+}
+
+/// After `git init`: asks for a remote to push to, and adds it as `origin`. Skipped with an
+/// empty answer (the default without a terminal); a failure only warns.
+fn add_remote(
+    runner: &dyn CommandRunner,
+    dir: &Path,
+    ask: &mut dyn Ask,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let url = ask.line(
+        "Remote to push to, e.g. git@github.com:you/dotfiles (Enter to skip; you can add it later):",
+    )?;
+    let url = url.trim();
+    if url.is_empty() {
+        return Ok(());
+    }
+    let cmd = Cmd::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["remote", "add", "origin", url]);
+    match runner.output(&cmd) {
+        Ok(o) if o.status.success() => writeln!(out, "added the remote origin: {url}")?,
+        Ok(o) => writeln!(
+            out,
+            "warning: {}",
+            BackendError::command_failed(cmd.to_string(), o.status, &o.stderr)
+        )?,
+        Err(e) => writeln!(out, "warning: {e}")?,
+    }
+    Ok(())
 }
 
 fn create(dir: &Path, agents: bool, out: &mut dyn Write) -> Result<()> {
@@ -296,13 +397,14 @@ fn git_available(runner: &dyn CommandRunner) -> bool {
             .is_ok_and(|o| o.status.success())
 }
 
-/// A failure only warns: the config is made, and `git init` can be run by hand.
-fn git_init(runner: &dyn CommandRunner, dir: &Path, out: &mut dyn Write) -> Result<()> {
+/// A failure only warns: the config is made, and `git init` can be run by hand. Returns
+/// whether the repository was made.
+fn git_init(runner: &dyn CommandRunner, dir: &Path, out: &mut dyn Write) -> Result<bool> {
     let cmd = Cmd::new("git").args(["init", "--quiet"]).arg(dir);
     let failure = match runner.output(&cmd) {
         Ok(o) if o.status.success() => {
             writeln!(out, "created a git repository in {}", dir.display())?;
-            return Ok(());
+            return Ok(true);
         }
         Ok(o) => BackendError::command_failed(cmd.to_string(), o.status, &o.stderr),
         Err(e) => e,
@@ -312,7 +414,7 @@ fn git_init(runner: &dyn CommandRunner, dir: &Path, out: &mut dyn Write) -> Resu
         "warning: {failure}\nrun `git init` in {} yourself",
         dir.display()
     )?;
-    Ok(())
+    Ok(false)
 }
 
 fn write_new(path: &Path, text: &str, out: &mut dyn Write) -> Result<()> {
@@ -541,25 +643,211 @@ mod tests {
     const GIT_QUESTION: &str = "Set up a git repository in it (`git init`)?";
 
     #[test]
-    fn a_new_config_outside_git_is_offered_git_init() {
+    fn a_new_config_outside_git_is_offered_git_init_and_a_remote() {
         let tmp = tempdir();
         let dir = tmp.path().join("domus");
         let runner = FakeRunner::new();
-        let (res, asked, out) = run_with(tmp.path(), &dir, vec![true, false, true], &runner);
+        let (res, asked, out) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(&dir),
+            Answers {
+                yes_no: vec![true, false, true],
+                lines: vec![" git@github.com:me/dotfiles "],
+                ..Answers::default()
+            },
+            &runner,
+        );
         res.unwrap();
-        assert_eq!(asked.last().map(String::as_str), Some(GIT_QUESTION));
+        assert_eq!(asked[2], GIT_QUESTION);
+        assert_eq!(asked[3], REMOTE_PROMPT);
         assert_eq!(
             runner.command_lines(),
-            [format!("git init --quiet {}", dir.display())]
+            [
+                format!("git init --quiet {}", dir.display()),
+                format!(
+                    "git -C {} remote add origin git@github.com:me/dotfiles",
+                    dir.display()
+                )
+            ]
         );
         insta::assert_snapshot!(out, @r#"
         created [TMP]/domus/modules/
         created [TMP]/domus/domus.toml
         created a git repository in [TMP]/domus
+        added the remote origin: git@github.com:me/dotfiles
         this machine's config is now [TMP]/domus
         next: cd [TMP]/domus, then follow "Start a new config" in `domus guide`
               (also at https://zerbiniandrea.github.io/domus/setup.html#start-a-new-config)
         "#);
+    }
+
+    const REMOTE_PROMPT: &str = "Remote to push to, e.g. git@github.com:you/dotfiles (Enter to skip; you can add it later):";
+
+    #[test]
+    fn an_empty_remote_adds_none() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = FakeRunner::new();
+        let (res, _, _) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(&dir),
+            Answers {
+                yes_no: vec![true, false, true],
+                lines: vec![""],
+                ..Answers::default()
+            },
+            &runner,
+        );
+        res.unwrap();
+        assert_eq!(
+            runner.command_lines(),
+            [format!("git init --quiet {}", dir.display())]
+        );
+    }
+
+    #[test]
+    fn git_urls_and_folders() {
+        for url in [
+            "https://github.com/me/dotfiles.git",
+            "ssh://git@host/me/d",
+            "file:///srv/d",
+            "git@github.com:me/dotfiles",
+            "host:d",
+        ] {
+            assert!(is_git_url(url), "{url}");
+        }
+        for folder in ["", "~/domus", "./a:b", "/srv/a:b", "dotfiles", ":x", "x:"] {
+            assert!(!is_git_url(folder), "{folder}");
+        }
+        assert_eq!(repo_name("git@github.com:me/dotfiles.git"), "dotfiles");
+        assert_eq!(repo_name("https://host/me/conf/"), "conf");
+        assert_eq!(repo_name("host:d"), "d");
+    }
+
+    /// `git clone` faked: the runner succeeds, and the "clone" is made beforehand.
+    fn fake_clone(dir: &Path, with_config: bool) {
+        fs::create_dir_all(dir.join("modules")).unwrap();
+        if with_config {
+            fs::write(dir.join("domus.toml"), "").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_url_argument_is_cloned_then_registered() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("dotfiles");
+        fake_clone(&dir, true);
+        let runner = FakeRunner::new();
+        let (res, asked, out) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(Path::new("git@github.com:me/dotfiles.git")),
+            Answers {
+                lines: vec![""],
+                ..Answers::default()
+            },
+            &runner,
+        );
+        res.unwrap();
+        assert_eq!(
+            asked,
+            ["Clone into [TMP]/dotfiles? Press Enter, or type another folder:"]
+        );
+        let calls = runner.invocations();
+        assert_eq!(
+            runner.command_lines(),
+            [format!(
+                "git clone -- git@github.com:me/dotfiles.git {}",
+                dir.display()
+            )]
+        );
+        assert!(calls[0].interactive);
+        insta::assert_snapshot!(out, @r"
+        cloned git@github.com:me/dotfiles.git into [TMP]/dotfiles
+        this machine's config is now [TMP]/dotfiles
+        next: run `domus plan`
+        ");
+        assert_eq!(registered(&target(tmp.path())).unwrap(), Some(dir));
+    }
+
+    #[test]
+    fn a_url_typed_at_the_prompt_is_cloned_where_asked() {
+        let tmp = tempdir();
+        let home = tmp.path().join("root/home/me");
+        let dir = home.join("cfg");
+        fake_clone(&dir, true);
+        let (res, _, _) = run_in(
+            tmp.path(),
+            &home,
+            None,
+            Answers {
+                lines: vec!["https://host/me/dotfiles", "~/cfg"],
+                ..Answers::default()
+            },
+            &FakeRunner::new(),
+        );
+        res.unwrap();
+        assert_eq!(registered(&target(tmp.path())).unwrap(), Some(dir));
+    }
+
+    #[test]
+    fn a_clone_without_domus_toml_is_not_registered() {
+        let tmp = tempdir();
+        fake_clone(&tmp.path().join("notes"), false);
+        let (res, _, _) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(Path::new("host:notes")),
+            Answers {
+                lines: vec![""],
+                ..Answers::default()
+            },
+            &FakeRunner::new(),
+        );
+        insta::assert_snapshot!(res.unwrap_err().to_string().replace(&*tmp.path().to_string_lossy(), "[TMP]"), @"[TMP]/notes has no domus.toml at its root, so it is not a domus config: if the config is in a subfolder, run `domus init <that folder>`");
+        assert_eq!(registered(&target(tmp.path())).unwrap(), None);
+    }
+
+    #[test]
+    fn a_failed_clone_stops() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("d");
+        let runner = FakeRunner::new().with(
+            format!("git clone -- host:d {}", dir.display()),
+            Reply::exit(128, "", ""),
+        );
+        let (res, _, out) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(Path::new("host:d")),
+            Answers {
+                lines: vec![""],
+                ..Answers::default()
+            },
+            &runner,
+        );
+        assert!(
+            res.unwrap_err()
+                .to_string()
+                .contains("failed (exit code 128)")
+        );
+        assert_eq!(out, "");
+        assert_eq!(registered(&target(tmp.path())).unwrap(), None);
+    }
+
+    #[test]
+    fn cloning_without_git_says_so() {
+        let tmp = tempdir();
+        let (res, _, _) = run_in(
+            tmp.path(),
+            tmp.path(),
+            Some(Path::new("host:d")),
+            Answers::default(),
+            &no_git(),
+        );
+        assert!(res.unwrap_err().to_string().contains("needs git"));
     }
 
     #[test]
@@ -605,6 +893,7 @@ mod tests {
             format!("git init --quiet {}", dir.display()),
             Reply::exit(128, "", "fatal: boom\n"),
         );
+        // No remote question after a failed `git init`: Answers has no line to give.
         let (res, _, out) = run_with(tmp.path(), &dir, vec![true, false, true], &runner);
         res.unwrap();
         insta::assert_snapshot!(out, @r#"
@@ -745,7 +1034,7 @@ mod tests {
         assert_eq!(
             asked,
             [
-                "Press Enter to use it, or type another folder:",
+                "Press Enter to use it, type another folder, or paste a git URL to clone your config:",
                 "Add an AGENTS.md for coding agents working in it?",
             ]
         );
