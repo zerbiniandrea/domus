@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use crate::model::{Module, ModuleName, Source, Target};
 
 use super::error::BackendError;
-use super::runner::{Cmd, CommandRunner, checked_interactive, checked_output};
+use super::runner::{Cmd, CmdOutput, CommandRunner, checked_interactive, checked_output};
 
 /// The union of packages declared by `modules`, per source.
 ///
@@ -489,8 +489,23 @@ fn pacman_installed(
     target: &Target,
 ) -> Result<BTreeSet<String>, BackendError> {
     let cmd = Cmd::new("pacman").args(root_args(target)).arg("-Qq");
-    let output = checked_output(runner, &cmd)?;
-    Ok(parse_lines(&output.stdout))
+    let output = runner.output(&cmd)?;
+    if output.status.success() || pacman_db_empty(&output) {
+        return Ok(parse_lines(&output.stdout));
+    }
+    Err(BackendError::command_failed(
+        cmd.to_string(),
+        output.status,
+        &output.stderr,
+    ))
+}
+
+/// `pacman -Qq` also exits 1 when nothing is installed (a fresh `--root`): no output, at
+/// most warnings, where a real failure prints an `error:` line.
+fn pacman_db_empty(output: &CmdOutput) -> bool {
+    output.status.code == Some(1)
+        && output.stdout.trim().is_empty()
+        && !output.stderr.lines().any(|l| l.starts_with("error:"))
 }
 
 /// Installed rpm package names, for dnf and zypper (both keep their packages in the rpm
@@ -1056,6 +1071,17 @@ mod tests {
                 "zypper --root /mnt install kitty"
             ]
         );
+    }
+
+    #[test]
+    fn pacman_empty_database_is_nothing_installed() {
+        let target = live();
+        let fake = FakeRunner::new().with(
+            "pacman -Qq",
+            Reply::exit(1, "", "warning: database file for 'core' does not exist\n"),
+        );
+        let pacman = Pacman::new(&fake, &target);
+        assert!(pacman.installed().unwrap().is_empty());
     }
 
     #[test]

@@ -275,6 +275,9 @@ above). Same name declared with different sources → error naming both modules.
 | brew    | `brew list --formula -1`                 | `brew install <names>` |
 | cask    | `brew list --cask -1`                    | `brew install --cask <names>` |
 
+`pacman -Qq` exits 1 also when nothing is installed (a fresh `--root`): with empty stdout
+and no `error:` line on stderr that is an empty list, not a failure.
+
 `brew` is taken from `PATH` (wherever Homebrew lives, `/opt/homebrew` or `/usr/local`) and
 never run under sudo, since Homebrew refuses root. A tap-qualified name
 (`owner/tap/name`) is installed when `brew list` shows `name`; other aliases (a formula
