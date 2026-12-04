@@ -1,7 +1,7 @@
 //! `domus fetch`: copy live-changed files back into the repo.
 
+use super::render::Report;
 use std::fmt::Write as _;
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
@@ -93,13 +93,9 @@ pub struct FetchInput<'a> {
 ///
 /// Refuses (before writing anything) when a selected file is in conflict and `force` is
 /// off, and when a given path matches no tracked file.
-pub fn fetch(
-    input: &FetchInput<'_>,
-    state: &mut State,
-    out: &mut dyn Write,
-) -> Result<Vec<Written>> {
+pub fn fetch(input: &FetchInput<'_>, state: &mut State, r: &mut Report) -> Result<Vec<Written>> {
     let inspected = inspect_all(input.modules, input.target, state, input.privileged)?;
-    fetch_inspected(input, inspected, state, out)
+    fetch_inspected(input, inspected, state, r)
 }
 
 /// [`fetch`] over files already inspected. Each file is re-checked right before it is
@@ -109,11 +105,11 @@ pub fn fetch_inspected(
     input: &FetchInput<'_>,
     inspected: Inspected,
     state: &mut State,
-    out: &mut dyn Write,
+    r: &mut Report,
 ) -> Result<Vec<Written>> {
     let Inspected { files, warnings } = inspected;
     for w in &warnings {
-        writeln!(out, "warning: {w}")?;
+        r.warning(&w.to_string())?;
     }
     let selected = select(&files, input.paths)?;
 
@@ -150,22 +146,20 @@ pub fn fetch_inspected(
             }
             Status::RepoChanged => {
                 if explicit {
-                    writeln!(
-                        out,
+                    r.info(&format!(
                         "{}: only the repo changed, nothing to fetch (run `domus apply`)",
                         entry.tracked
-                    )?;
+                    ))?;
                 }
                 continue;
             }
             Status::LiveChanged | Status::Conflict { .. } => {}
         }
         let Some(live) = &i.live else {
-            writeln!(
-                out,
+            r.info(&format!(
                 "{}: live file is missing, nothing to fetch",
                 entry.tracked
-            )?;
+            ))?;
             continue;
         };
         let forced = if matches!(i.status, Status::Conflict { .. }) {
@@ -187,7 +181,7 @@ pub fn fetch_inspected(
             result = Err(e);
             break;
         }
-        writeln!(out, "fetching {}{forced}", entry.tracked)?;
+        r.step(&format!("fetching {}{forced}", entry.tracked))?;
         match write_repo(entry, live).with_context(|| format!("cannot fetch {}", entry.tracked)) {
             Ok(hash) => {
                 state.record(&entry.tracked, hash);
@@ -267,7 +261,7 @@ mod tests {
                 force,
             },
             &mut state,
-            &mut out,
+            &mut Report::new(&mut out, false),
         );
         (r, String::from_utf8(out).unwrap())
     }
@@ -355,7 +349,7 @@ mod tests {
             },
             inspected,
             &mut state,
-            &mut out,
+            &mut Report::new(&mut out, false),
         );
         (r, String::from_utf8(out).unwrap())
     }

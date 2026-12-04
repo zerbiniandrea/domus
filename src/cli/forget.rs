@@ -1,7 +1,7 @@
 //! `domus forget`: drop leftover files from the state, leaving the live files alone, or
 //! with `--delete` deleting the ones still as domus last synced them.
 
-use std::io::Write;
+use super::render::Report;
 
 use anyhow::{Context as _, Result, bail};
 
@@ -24,11 +24,15 @@ pub struct ForgetInput<'a> {
 
 /// Drops from `state` every record within one of the paths that no enabled module
 /// tracks, printing one line per record. With `delete`, the live file goes too. Returns
-/// how many records were dropped.
+/// how many records were dropped, and how many of their live files deleted.
 ///
 /// Refuses before dropping or deleting anything when a path selects no leftover, or
 /// (with `delete`) when a selected live file is not the one domus last synced.
-pub fn forget(input: &ForgetInput, state: &mut State, out: &mut dyn Write) -> Result<usize> {
+pub fn forget(
+    input: &ForgetInput,
+    state: &mut State,
+    report: &mut Report,
+) -> Result<(usize, usize)> {
     let leftovers: Vec<TrackedPath> = state
         .paths()
         .into_iter()
@@ -46,16 +50,17 @@ pub fn forget(input: &ForgetInput, state: &mut State, out: &mut dyn Write) -> Re
         .map(|r| Ok((r, input.delete && unchanged_live(input, state, r)?)))
         .collect::<Result<Vec<_>>>()?;
     for (r, delete) in &selected {
+        let verb = if *delete { "deleting" } else { "forgetting" };
+        report.step(&format!("{verb} {r}"))?;
         if *delete {
             let live = live_path(input.target, r)?;
             remove_live(&live, input.target, input.privileged)
                 .with_context(|| format!("cannot delete {r}"))?;
         }
         state.forget(r);
-        let verb = if *delete { "deleted" } else { "forgot" };
-        writeln!(out, "{verb} {r}").context("cannot write output")?;
     }
-    Ok(selected.len())
+    let deleted = selected.iter().filter(|(_, delete)| *delete).count();
+    Ok((selected.len(), deleted))
 }
 
 /// Whether the live file of the leftover `r` exists. Errors when it does but is not the
@@ -143,7 +148,7 @@ mod tests {
                 delete,
             },
             st,
-            &mut out,
+            &mut Report::new(&mut out, false),
         )?;
         Ok(String::from_utf8(out).unwrap())
     }
@@ -154,7 +159,10 @@ mod tests {
         let m = tracking("app/kept");
         let mut st = state(&["app/kept", "app/old/a", "app/old/b", "other"]);
         let out = run(&m, tmp.path(), &[home("app")], false, &mut st).unwrap();
-        assert_eq!(out, "forgot ~/app/old/a\nforgot ~/app/old/b\n");
+        assert_eq!(
+            out,
+            "==> forgetting ~/app/old/a\n==> forgetting ~/app/old/b\n"
+        );
         assert_eq!(st.paths(), [home("app/kept"), home("other")]);
     }
 
@@ -182,7 +190,7 @@ mod tests {
         let m = tracking("kept");
         let mut st = state(&["kept", "old/a", "old/gone"]);
         let out = run(&m, tmp.path(), &[home("old")], true, &mut st).unwrap();
-        assert_eq!(out, "deleted ~/old/a\nforgot ~/old/gone\n");
+        assert_eq!(out, "==> deleting ~/old/a\n==> forgetting ~/old/gone\n");
         assert!(!live("old/a").exists());
         assert!(live("kept").exists());
         assert_eq!(st.paths(), [home("kept")]);

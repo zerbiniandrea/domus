@@ -2,6 +2,7 @@
 //! optionally colored with plain ANSI escapes.
 
 use std::fmt::Write as _;
+use std::io::Write;
 
 use crate::apply::Applied;
 use crate::backend::naming;
@@ -21,7 +22,7 @@ pub struct RenderOptions {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Paint {
+pub enum Paint {
     Bold,
     Green,
     Red,
@@ -44,11 +45,105 @@ impl Paint {
 }
 
 /// `text` in `paint` when `color` is on.
-pub(crate) fn paint(color: bool, paint: Paint, text: &str) -> String {
+pub fn paint(color: bool, paint: Paint, text: &str) -> String {
     if color {
         format!("\x1b[{}m{text}\x1b[0m", paint.code())
     } else {
         text.to_owned()
+    }
+}
+
+/// The output of the commands that change things (`init`, `fetch`, `merge`, `adopt`,
+/// `forget`): `==>` before each action, dimmed notes, `+`/`~` items under a header, and
+/// a `✓` for each outcome, colored like `plan`'s.
+pub struct Report<'a> {
+    out: &'a mut dyn Write,
+    color: bool,
+    /// Something is on the screen already, so [`Report::gap`] writes a blank line.
+    started: bool,
+}
+
+impl<'a> Report<'a> {
+    pub fn new(out: &'a mut dyn Write, color: bool) -> Self {
+        Self {
+            out,
+            color,
+            started: false,
+        }
+    }
+
+    /// Text written elsewhere (a question) is on the screen.
+    pub fn started(&mut self) {
+        self.started = true;
+    }
+
+    pub fn paint(&self, p: Paint, text: &str) -> String {
+        paint(self.color, p, text)
+    }
+
+    pub fn line(&mut self, text: &str) -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        writeln!(self.out, "{text}").context("cannot write output")?;
+        self.out.flush().context("cannot write output")?;
+        self.started = true;
+        Ok(())
+    }
+
+    /// A blank line, unless nothing is on the screen yet.
+    pub fn gap(&mut self) -> anyhow::Result<()> {
+        if self.started {
+            self.line("")?;
+        }
+        Ok(())
+    }
+
+    pub fn section(&mut self, title: &str) -> anyhow::Result<()> {
+        self.gap()?;
+        let title = self.paint(Paint::Bold, title);
+        self.line(&title)
+    }
+
+    /// `==> <text>`: an action starts; a tool may print its own output after it.
+    pub fn step(&mut self, text: &str) -> anyhow::Result<()> {
+        let arrow = self.paint(Paint::Cyan, "==>");
+        self.line(&format!("{arrow} {text}"))
+    }
+
+    /// A dimmed note: something left alone, and why.
+    pub fn info(&mut self, text: &str) -> anyhow::Result<()> {
+        let text = self.paint(Paint::Dim, text);
+        self.line(&text)
+    }
+
+    /// `  + <text>`: something made.
+    pub fn item(&mut self, text: &str) -> anyhow::Result<()> {
+        let marker = self.paint(Paint::Green, "+");
+        self.line(&format!("  {marker} {text}"))
+    }
+
+    /// `  ~ <text>`: something changed.
+    pub fn changed(&mut self, text: &str) -> anyhow::Result<()> {
+        let marker = self.paint(Paint::Yellow, "~");
+        self.line(&format!("  {marker} {text}"))
+    }
+
+    pub fn warning(&mut self, text: &str) -> anyhow::Result<()> {
+        let label = self.paint(Paint::Yellow, "warning:");
+        self.line(&format!("{label} {text}"))
+    }
+
+    /// A warning among items; continuation lines (a command's stderr) are indented under
+    /// the label.
+    pub fn item_warning(&mut self, text: &str) -> anyhow::Result<()> {
+        let label = self.paint(Paint::Yellow, "warning:");
+        let text = text.trim_end().replace('\n', "\n    ");
+        self.line(&format!("  {label} {text}"))
+    }
+
+    /// `✓ <text>`: an outcome.
+    pub fn done(&mut self, text: &str) -> anyhow::Result<()> {
+        let mark = self.paint(Paint::Green, "✓");
+        self.line(&format!("{mark} {text}"))
     }
 }
 
@@ -367,7 +462,7 @@ fn steps(o: &mut Out, phase: &str, steps: &[StepPlan]) {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 

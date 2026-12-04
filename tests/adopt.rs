@@ -175,17 +175,19 @@ fn adopts_a_stow_farm() {
     let out = env.stdout(&["adopt"], 0);
     assert_eq!(
         out,
-        "adopted ~/.config/kitty/kitty.conf (file, was a symlink to \
-         ../../stow/kitty/.config/kitty/kitty.conf)\n\
+        "==> adopting ~/.config/kitty/kitty.conf (file, was a symlink to \
+         ../../stow/kitty/.config/kitty/kitty.conf)\n    \
          copy ~/.config/kitty/kitty.conf into the repo (kitty)\n\
-         adopted ~/.config/noctalia (directory with 3 files, was a symlink to \
-         ../stow/noctalia/.config/noctalia)\n\
+         ==> adopting ~/.config/noctalia (directory with 3 files, was a symlink to \
+         ../stow/noctalia/.config/noctalia)\n    \
          conflict ~/.config/noctalia/colors.json (noctalia): first sync and repo and live \
          differ; keep live with `domus fetch --force ~/.config/noctalia/colors.json` or repo \
-         with `domus apply --force`\n\
+         with `domus apply --force`\n    \
          copy ~/.config/noctalia/theme.conf into the repo (noctalia)\n\
-         adopted ~/.zshrc (file, was a symlink to stow/zsh/.zshrc)\n\
-         skipped ~/.config/noctalia/dangling (noctalia): dangling symlink to missing\n"
+         ==> adopting ~/.zshrc (file, was a symlink to stow/zsh/.zshrc)\n\
+         skipped ~/.config/noctalia/dangling (noctalia): dangling symlink to missing\n\
+         \n\
+         ✓ Done: 3 symlinks adopted\n"
     );
 
     // Live side: real files with the targets' content.
@@ -251,8 +253,8 @@ fn dry_run_writes_nothing() {
     let out = env.stdout(&["adopt", "--dry-run"], 0);
     assert!(
         out.starts_with(
-            "would adopt ~/.config/kitty/kitty.conf (file, was a symlink to \
-             ../../stow/kitty/.config/kitty/kitty.conf)\n\
+            "==> would adopt ~/.config/kitty/kitty.conf (file, was a symlink to \
+             ../../stow/kitty/.config/kitty/kitty.conf)\n    \
              would copy ~/.config/kitty/kitty.conf into the repo (kitty)\n"
         ),
         "{out}"
@@ -271,7 +273,7 @@ fn selected_paths_only() {
     let out = env.stdout(&["adopt", "~/.zshrc"], 0);
     assert_eq!(
         out,
-        "adopted ~/.zshrc (file, was a symlink to stow/zsh/.zshrc)\n"
+        "==> adopting ~/.zshrc (file, was a symlink to stow/zsh/.zshrc)\n\n✓ Done: 1 symlink adopted\n"
     );
     assert!(env.is_symlink(KITTY_LIVE));
     assert!(env.is_symlink(NOCT_LIVE));
@@ -340,13 +342,16 @@ fn adopts_unit_files_but_not_other_links_in_the_unit_dir() {
     let dry = env.stdout(&["adopt", "-n", "~/.config/systemd/user"], 0);
     assert_eq!(
         dry,
-        "would adopt ~/.config/systemd/user/foo.timer (file, was a symlink to \
+        "==> would adopt ~/.config/systemd/user/foo.timer (file, was a symlink to \
          ../../../stow/timers/foo.timer)\n"
     );
     assert!(env.is_symlink(&format!("{unit_dir}/foo.timer")));
 
     let out = env.stdout(&["adopt"], 0);
-    assert_eq!(out, dry.replacen("would adopt", "adopted", 1));
+    assert_eq!(
+        out,
+        dry.replacen("would adopt", "adopting", 1) + "\n✓ Done: 1 symlink adopted\n"
+    );
     assert!(!env.is_symlink(&format!("{unit_dir}/foo.timer")));
     assert_eq!(env.read(&format!("{unit_dir}/foo.timer")), "[Timer]\n");
     assert!(env.is_symlink(&format!("{unit_dir}/timers.target.wants/foo.timer")));

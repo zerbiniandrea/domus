@@ -1,7 +1,7 @@
 //! `domus adopt`: replace live symlinks (e.g. a GNU stow farm) under tracked paths with
 //! real files, then sync the result with the repo like a first `fetch`.
 
-use std::io::Write;
+use super::render::{Paint, Report};
 
 use anyhow::{Context as _, Result, bail};
 
@@ -121,7 +121,7 @@ fn owner<'a>(modules: &[&'a Module], tracked: &TrackedPath) -> Option<&'a Module
 /// Replaces the selected live symlinks with real files and syncs each new file with the
 /// repo: copied to the repo when missing there, base recorded when equal, reported when
 /// different (left as a conflict).
-pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<Adopted> {
+pub fn adopt(input: &AdoptInput<'_>, state: &mut State, r: &mut Report) -> Result<Adopted> {
     let mut scanned = AdoptScan::default();
     for r in roots(input.modules, input.paths)? {
         adopt::scan(
@@ -140,7 +140,7 @@ pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> 
     let mut result = Ok(());
     let mut adopted = Adopted::default();
     for a in &scanned.adoptions {
-        writeln!(out, "{}", adopted_line(a, input.dry_run))?;
+        r.step(&adopted_line(a, input.dry_run))?;
         if !input.dry_run
             && let Err(e) = adopt::materialize(a, input.target, input.privileged)
                 .with_context(|| format!("cannot adopt {}", a.tracked))
@@ -150,7 +150,7 @@ pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> 
         }
         adopted.symlinks += 1;
         for (tracked, live) in a.files() {
-            match sync_one(input, state, &tracked, live, would, out) {
+            match sync_one(input, state, &tracked, live, would, r) {
                 Ok(synced) => {
                     dirty |= synced.recorded;
                     adopted.written.extend(synced.written);
@@ -166,7 +166,10 @@ pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> 
         }
     }
     for s in &scanned.skipped {
-        writeln!(out, "skipped {} ({}): {}", s.tracked, s.module, s.reason)?;
+        r.info(&format!(
+            "skipped {} ({}): {}",
+            s.tracked, s.module, s.reason
+        ))?;
     }
     if dirty && !input.dry_run {
         let saved = state.save(input.target).context("cannot save the state");
@@ -187,7 +190,7 @@ fn adopted_line(a: &Adoption, dry_run: bool) -> String {
             format!("directory with {n} file{}", if n == 1 { "" } else { "s" })
         }
     };
-    let verb = if dry_run { "would adopt" } else { "adopted" };
+    let verb = if dry_run { "would adopt" } else { "adopting" };
     format!(
         "{verb} {} ({what}, was a symlink to {})",
         a.tracked,
@@ -220,7 +223,7 @@ fn sync_one(
     tracked: &TrackedPath,
     live: &FileContent,
     would: &str,
-    out: &mut dyn Write,
+    r: &mut Report,
 ) -> Result<Synced> {
     let Some(module) = owner(input.modules, tracked) else {
         return Ok(false.into());
@@ -235,7 +238,10 @@ fn sync_one(
         read_repo(&entry).with_context(|| format!("cannot read the repo copy of {tracked}"))?;
     let live_hash = live.hash();
     let Some(repo) = repo else {
-        writeln!(out, "{would}copy {tracked} into the repo ({})", module.name)?;
+        r.line(&format!(
+            "    {would}copy {tracked} into the repo ({})",
+            module.name
+        ))?;
         if input.dry_run {
             return Ok(false.into());
         }
@@ -260,28 +266,28 @@ fn sync_one(
             Ok(true.into())
         }
         Status::Conflict { reason } => {
-            writeln!(
-                out,
-                "conflict {tracked} ({}): {reason}; keep live with `domus fetch --force \
+            let label = r.paint(Paint::Red, "conflict");
+            r.line(&format!(
+                "    {label} {tracked} ({}): {reason}; keep live with `domus fetch --force \
                  {tracked}` or repo with `domus apply --force`",
                 module.name
-            )?;
+            ))?;
             Ok(false.into())
         }
         Status::RepoChanged => {
-            writeln!(
-                out,
-                "repo-changed {tracked} ({}): run `domus apply`",
+            let label = r.paint(Paint::Green, "repo-changed");
+            r.line(&format!(
+                "    {label} {tracked} ({}): run `domus apply`",
                 module.name
-            )?;
+            ))?;
             Ok(false.into())
         }
         Status::LiveChanged => {
-            writeln!(
-                out,
-                "live-changed {tracked} ({}): run `domus fetch`",
+            let label = r.paint(Paint::Yellow, "live-changed");
+            r.line(&format!(
+                "    {label} {tracked} ({}): run `domus fetch`",
                 module.name
-            )?;
+            ))?;
             Ok(false.into())
         }
     }

@@ -249,7 +249,10 @@ fn status_after_live_edit_then_fetch() {
     assert!(plan.contains("run `domus fetch`"), "{plan}");
 
     let out = env.stdout(&["fetch", "~/.config/kitty/kitty.conf"], 0);
-    assert_eq!(out, "fetching ~/.config/kitty/kitty.conf\n");
+    assert_eq!(
+        out,
+        "==> fetching ~/.config/kitty/kitty.conf\n\n✓ Done: 1 file fetched\n"
+    );
     assert_eq!(env.read(KITTY_REPO), "font_size 14\n");
     env.domus(&["status"]).assert().code(0).stdout("");
 }
@@ -273,7 +276,10 @@ fn disabled_module_leaves_leftovers_until_deleted_or_forgotten() {
         .code(1)
         .stderr("error: /etc/nope is not a leftover file: `domus status` lists them\n");
     let out = env.stdout(&["forget", "/home/me/.config/kitty"], 0);
-    assert_eq!(out, "forgot ~/.config/kitty/kitty.conf\n");
+    assert_eq!(
+        out,
+        "==> forgetting ~/.config/kitty/kitty.conf\n\n✓ Done: 1 leftover forgotten\n"
+    );
     assert_eq!(env.read(KITTY_LIVE), "font_size 12\n");
 
     // Deleted by hand: the next apply drops the record, and nothing is left to report.
@@ -305,7 +311,10 @@ fn forget_delete_removes_unchanged_leftovers_only() {
     assert!(env.path(KITTY_LIVE).exists());
 
     let out = env.stdout(&["forget", "--delete", "~/.config/kitty"], 0);
-    assert_eq!(out, "deleted ~/.config/kitty/kitty.conf\n");
+    assert_eq!(
+        out,
+        "==> deleting ~/.config/kitty/kitty.conf\n\n✓ Done: 1 leftover forgotten, 1 file deleted\n"
+    );
     assert!(!env.path(KITTY_LIVE).exists());
     assert_eq!(env.read("root/etc/hostname"), "edited\n");
     assert!(!env.read(STATE).contains("kitty"));

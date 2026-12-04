@@ -27,7 +27,7 @@ use crate::config::{ConfigError, PROFILE_FILE};
 use crate::files::{State, Sudo, find_leftovers};
 use crate::model::{Config, ModuleName, Target};
 use crate::plan::{self, PlanInput, enabled_modules, inspect_all};
-use render::{Paint, RenderOptions};
+use render::{Paint, RenderOptions, Report};
 
 /// Declarative system and dotfiles manager for a single Arch Linux machine.
 #[derive(Debug, Parser)]
@@ -287,10 +287,10 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
             cmd_apply(&ws, opts(*diff), *yes, *force)
         }
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
-        Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
-        Command::Merge { paths } => cmd_merge(&ws, paths),
-        Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
-        Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete),
+        Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force, color),
+        Command::Merge { paths } => cmd_merge(&ws, paths, color),
+        Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run, color),
+        Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete, color),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
         Command::Init { .. } | Command::Guide | Command::Push { .. } => {
             unreachable!("handled above")
@@ -487,17 +487,11 @@ impl Workspace {
     }
 
     /// With `commit = true`, commits the repo copies that `command` wrote.
-    fn commit(&self, command: &str, written: &[commit::Written]) -> Result<()> {
+    fn commit(&self, command: &str, written: &[commit::Written], r: &mut Report) -> Result<()> {
         if !self.config.profile.commit {
             return Ok(());
         }
-        commit::commit(
-            &ProcessRunner,
-            &self.config.dir,
-            command,
-            written,
-            &mut io::stdout().lock(),
-        )
+        commit::commit(&ProcessRunner, &self.config.dir, command, written, r)
     }
 
     /// Root access through the command that domus.toml chose.
@@ -609,7 +603,9 @@ fn cmd_status(ws: &Workspace, opts: RenderOptions) -> Result<Outcome> {
     })
 }
 
-fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> {
+fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool, color: bool) -> Result<Outcome> {
+    let mut stdout = io::stdout().lock();
+    let r = &mut Report::new(&mut stdout, color);
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
@@ -626,16 +622,24 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
             force,
         },
         &mut state,
-        &mut io::stdout().lock(),
+        r,
     )?;
     if fetched.is_empty() {
-        println!("Nothing to fetch.");
+        r.line("Nothing to fetch.")?;
+    } else {
+        r.gap()?;
+        r.done(&format!(
+            "Done: {}",
+            render::plural(fetched.len(), "file fetched", "files fetched")
+        ))?;
     }
-    ws.commit("fetch", &fetched)?;
+    ws.commit("fetch", &fetched, r)?;
     Ok(Outcome::Clean)
 }
 
-fn cmd_merge(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
+fn cmd_merge(ws: &Workspace, paths: &[PathBuf], color: bool) -> Result<Outcome> {
+    let mut stdout = io::stdout().lock();
+    let r = &mut Report::new(&mut stdout, color);
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
@@ -655,16 +659,18 @@ fn cmd_merge(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
             runner: &ProcessRunner,
         },
         &mut state,
-        &mut io::stdout().lock(),
+        r,
     )?;
     if merged.offered == 0 {
-        println!("Nothing to merge.");
+        r.line("Nothing to merge.")?;
     }
-    ws.commit("merge", &merged.written)?;
+    ws.commit("merge", &merged.written, r)?;
     Ok(Outcome::Clean)
 }
 
-fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool) -> Result<Outcome> {
+fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool, color: bool) -> Result<Outcome> {
+    let mut stdout = io::stdout().lock();
+    let r = &mut Report::new(&mut stdout, color);
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
@@ -681,15 +687,24 @@ fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool) -> Result<Outcome
             delete,
         },
         &mut state,
-        &mut io::stdout().lock(),
+        r,
     );
     // Saved on failure too: a failed delete keeps the records dropped before it.
     state.save(&ws.target).context("cannot save the state")?;
-    forgotten?;
+    let (forgot, deleted) = forgotten?;
+    let mut done = render::plural(forgot, "leftover forgotten", "leftovers forgotten");
+    if deleted > 0 {
+        done.push_str(", ");
+        done.push_str(&render::plural(deleted, "file deleted", "files deleted"));
+    }
+    r.gap()?;
+    r.done(&format!("Done: {done}"))?;
     Ok(Outcome::Clean)
 }
 
-fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool) -> Result<Outcome> {
+fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool, color: bool) -> Result<Outcome> {
+    let mut stdout = io::stdout().lock();
+    let r = &mut Report::new(&mut stdout, color);
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
@@ -706,12 +721,18 @@ fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool) -> Result<Outcome
             dry_run,
         },
         &mut state,
-        &mut io::stdout().lock(),
+        r,
     )?;
     if adopted.symlinks == 0 {
-        println!("Nothing to adopt.");
+        r.line("Nothing to adopt.")?;
+    } else if !dry_run {
+        r.gap()?;
+        r.done(&format!(
+            "Done: {}",
+            render::plural(adopted.symlinks, "symlink adopted", "symlinks adopted")
+        ))?;
     }
-    ws.commit("adopt", &adopted.written)?;
+    ws.commit("adopt", &adopted.written, r)?;
     Ok(Outcome::Clean)
 }
 

@@ -6,9 +6,9 @@
 //! "only the repo changed" and writes the result, with unit reloads and everything else
 //! `apply` does. `merge` itself never writes a live file.
 
+use super::render::Report;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
@@ -86,11 +86,11 @@ pub struct Merged {
 ///
 /// Without paths, only files in conflict are merged. A failing tool or a live file that
 /// changed during the merge stops there, with the state saved for the files before.
-pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<Merged> {
+pub fn merge(input: &MergeInput<'_>, state: &mut State, r: &mut Report) -> Result<Merged> {
     let Inspected { files, warnings } =
         inspect_all(input.modules, input.target, state, input.privileged)?;
     for w in &warnings {
-        writeln!(out, "warning: {w}")?;
+        r.warning(&w.to_string())?;
     }
     let explicit = !input.paths.is_empty();
     let mut todo = Vec::new();
@@ -104,7 +104,7 @@ pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> 
             _ => {}
         }
         if explicit {
-            writeln!(out, "{}: {}", entry.tracked, nothing_to_merge(i))?;
+            r.info(&format!("{}: {}", entry.tracked, nothing_to_merge(i)))?;
         }
     }
 
@@ -112,7 +112,7 @@ pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> 
     let mut result = Ok(());
     let mut written = Vec::new();
     for (entry, i) in &todo {
-        match merge_one(input, entry, i, out) {
+        match merge_one(input, entry, i, r) {
             Ok(Some(live)) => {
                 state.record(&entry.tracked, live.hash());
                 dirty = true;
@@ -157,7 +157,7 @@ fn merge_one(
     input: &MergeInput<'_>,
     entry: &FileEntry,
     i: &Inspection,
-    out: &mut dyn Write,
+    r: &mut Report,
 ) -> Result<Option<FileContent>> {
     let shown = &entry.tracked;
     let (Some(repo), Some(live)) = (&i.repo, &i.live) else {
@@ -177,13 +177,11 @@ fn merge_one(
         bail!("the merge tool command is empty: set `merge` in domus.toml");
     };
 
-    writeln!(
-        out,
+    r.step(&format!(
         "merging {shown} ({}): edit the repo copy, {}",
         i.status,
         entry.repo.display()
-    )?;
-    out.flush()?;
+    ))?;
     let status = input.runner.interactive(&cmd).context(
         "cannot run the merge tool: set `merge` in domus.toml, e.g. \
              \"nvim -d {live} {repo}\" or \"meld {live} {repo}\"",
@@ -196,7 +194,7 @@ fn merge_one(
         bail!("the repo copy of {shown} was deleted during the merge");
     };
     if merged.hash() == repo.hash() {
-        writeln!(out, "{shown}: repo copy unchanged, nothing merged")?;
+        r.info(&format!("{shown}: repo copy unchanged, nothing merged"))?;
         return Ok(None);
     }
     let now = read_live(entry, input.target, input.privileged)?;
@@ -211,7 +209,7 @@ fn merge_one(
     } else {
         "`domus apply` writes it"
     };
-    writeln!(out, "{shown}: merged into the repo, {next}")?;
+    r.done(&format!("{shown}: merged into the repo, {next}"))?;
     Ok(Some(live.clone()))
 }
 
@@ -289,7 +287,7 @@ mod tests {
             tool,
             runner,
         };
-        let r = merge(&input, &mut state, &mut out);
+        let r = merge(&input, &mut state, &mut Report::new(&mut out, false));
         let saved = State::load(&target).unwrap();
         let inspected = inspect_all(&modules, &target, &saved, &NoPrivileged::default()).unwrap();
         let out = String::from_utf8(out)
@@ -324,8 +322,8 @@ mod tests {
             }]
         );
         insta::assert_snapshot!(out, @r"
-        merging ~/.config/x (conflict): edit the repo copy, [CONFIG]/modules/m/files/home/.config/x
-        ~/.config/x: merged into the repo, `domus apply` writes it
+        ==> merging ~/.config/x (conflict): edit the repo copy, [CONFIG]/modules/m/files/home/.config/x
+        ✓ ~/.config/x: merged into the repo, `domus apply` writes it
         ");
         assert_eq!(
             fs::read_to_string(w.config.dir.join("modules/m/files/home/.config/x")).unwrap(),

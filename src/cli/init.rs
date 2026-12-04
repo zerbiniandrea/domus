@@ -14,7 +14,7 @@ use crate::config::{MODULES_DIR, PROFILE_FILE};
 use crate::files::home_in_root;
 use crate::model::Target;
 
-use super::render::{self, Paint};
+use super::render::{Paint, Report};
 
 /// The registration file, under the target's home.
 pub const REGISTRATION: &str = ".config/domus/config.toml";
@@ -107,65 +107,6 @@ pub trait Ask {
     fn prompted(&self) -> bool;
 }
 
-/// `init`'s output: sections apart by a blank line, colored like `plan`'s.
-struct Report<'a> {
-    out: &'a mut dyn Write,
-    color: bool,
-    /// Something is on the screen already, so the next section starts with a blank line.
-    started: bool,
-}
-
-impl Report<'_> {
-    fn paint(&self, p: Paint, text: &str) -> String {
-        render::paint(self.color, p, text)
-    }
-
-    fn line(&mut self, text: &str) -> Result<()> {
-        writeln!(self.out, "{text}").context("cannot write output")?;
-        self.started = true;
-        Ok(())
-    }
-
-    fn gap(&mut self) -> Result<()> {
-        if self.started {
-            writeln!(self.out).context("cannot write output")?;
-        }
-        Ok(())
-    }
-
-    fn section(&mut self, title: &str) -> Result<()> {
-        self.gap()?;
-        let title = self.paint(Paint::Bold, title);
-        self.line(&title)
-    }
-
-    /// `  + <text>`: something `init` made.
-    fn item(&mut self, text: &str) -> Result<()> {
-        let marker = self.paint(Paint::Green, "+");
-        self.line(&format!("  {marker} {text}"))
-    }
-
-    /// `  ~ <text>`: something `init` changed.
-    fn changed(&mut self, text: &str) -> Result<()> {
-        let marker = self.paint(Paint::Yellow, "~");
-        self.line(&format!("  {marker} {text}"))
-    }
-
-    /// Continuation lines (a command's stderr) are indented under the label.
-    fn warning(&mut self, text: &str) -> Result<()> {
-        let label = self.paint(Paint::Yellow, "warning:");
-        let text = text.trim_end().replace('\n', "\n    ");
-        self.line(&format!("  {label} {text}"))
-    }
-
-    /// The outcome, after a blank line.
-    fn done(&mut self, text: &str) -> Result<()> {
-        self.gap()?;
-        let mark = self.paint(Paint::Green, "✓");
-        self.line(&format!("{mark} {text}"))
-    }
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registration {
@@ -236,11 +177,7 @@ struct NewConfig {
 /// Sets up the chosen folder as this machine's config: creates it when it has no
 /// `domus.toml`, then registers it.
 pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Result<()> {
-    let r = &mut Report {
-        out,
-        color: input.color,
-        started: false,
-    };
+    let r = &mut Report::new(out, input.color);
     let previous = registered(input.target)?;
     let dir = &match input.dir {
         Some(arg) => match arg.to_str().filter(|a| is_git_url(a)) {
@@ -273,7 +210,9 @@ pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Re
         }
     }
 
-    r.started |= ask.prompted();
+    if ask.prompted() {
+        r.started();
+    }
     match &new {
         None => update_existing(input, dir, &shown, r)?,
         Some(new) => {
@@ -293,9 +232,11 @@ pub fn init(input: &InitInput<'_>, ask: &mut dyn Ask, out: &mut dyn Write) -> Re
         .with_context(|| format!("cannot access {}", dir.display()))?;
     let shown = tilde(input.target, dir);
     if same {
+        r.gap()?;
         r.done(&format!("{shown} is already this machine's config"))?;
     } else {
         register(input.target, dir)?;
+        r.gap()?;
         r.done(&format!("This machine's config is now {shown}"))?;
     }
 
@@ -472,10 +413,10 @@ fn add_remote(runner: &dyn CommandRunner, dir: &Path, url: &str, r: &mut Report)
         .args(["remote", "add", "origin", url]);
     match runner.output(&cmd) {
         Ok(o) if o.status.success() => r.item(&format!("remote origin: {url}")),
-        Ok(o) => r.warning(
+        Ok(o) => r.item_warning(
             &BackendError::command_failed(cmd.to_string(), o.status, &o.stderr).to_string(),
         ),
-        Err(e) => r.warning(&e.to_string()),
+        Err(e) => r.item_warning(&e.to_string()),
     }
 }
 
@@ -523,7 +464,7 @@ fn git_init(runner: &dyn CommandRunner, dir: &Path, shown: &str, r: &mut Report)
         Ok(o) => BackendError::command_failed(cmd.to_string(), o.status, &o.stderr),
         Err(e) => e,
     };
-    r.warning(&format!("{failure}\nrun `git init` in {shown} yourself"))?;
+    r.item_warning(&format!("{failure}\nrun `git init` in {shown} yourself"))?;
     Ok(false)
 }
 

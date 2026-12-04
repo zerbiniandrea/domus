@@ -1,7 +1,7 @@
 //! With `commit = true` in domus.toml: commit the repo copies that `fetch`, `merge` and
 //! `adopt` wrote, and nothing else.
 
-use std::io::Write;
+use super::render::Report;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -44,16 +44,15 @@ pub fn commit(
     dir: &Path,
     command: &str,
     written: &[Written],
-    out: &mut dyn Write,
+    r: &mut Report,
 ) -> Result<()> {
     if written.is_empty() {
         return Ok(());
     }
     if !dir.ancestors().any(|d| d.join(".git").exists()) {
-        writeln!(
-            out,
-            "warning: not committed: the config is not in a git repository (`commit = true` \
-             in domus.toml)"
+        r.warning(
+            "not committed: the config is not in a git repository (`commit = true` in \
+             domus.toml)",
         )?;
         return Ok(());
     }
@@ -62,7 +61,7 @@ pub fn commit(
 
     let add = git().args(["add", "--"]).args(paths());
     if let Err(e) = checked(runner.output(&add), &add) {
-        return warn(out, &e);
+        return warn(r, &e);
     }
     // Content equal to the last commit, e.g. a file fetched back to it: nothing to commit.
     let staged = git()
@@ -79,12 +78,12 @@ pub fn commit(
     let cmd = cmd.arg("--").args(paths());
     // On the terminal: a hook or commit signing may ask something.
     match runner.interactive(&cmd) {
-        Ok(status) if status.success() => writeln!(out, "committed: {subject}")?,
+        Ok(status) if status.success() => r.done(&format!("Committed: {subject}"))?,
         Ok(status) => warn(
-            out,
+            r,
             &BackendError::command_failed(cmd.to_string(), status, ""),
         )?,
-        Err(e) => warn(out, &e)?,
+        Err(e) => warn(r, &e)?,
     }
     Ok(())
 }
@@ -105,9 +104,8 @@ fn checked(
     }
 }
 
-fn warn(out: &mut dyn Write, e: &BackendError) -> Result<()> {
-    writeln!(out, "warning: the files are written but not committed: {e}")?;
-    Ok(())
+fn warn(r: &mut Report, e: &BackendError) -> Result<()> {
+    r.warning(&format!("the files are written but not committed: {e}"))
 }
 
 #[cfg(test)]
@@ -134,7 +132,7 @@ mod tests {
 
     fn run(dir: &Path, fake: &FakeRunner, w: &[Written]) -> String {
         let mut out = Vec::new();
-        commit(fake, dir, "fetch", w, &mut out).unwrap();
+        commit(fake, dir, "fetch", w, &mut Report::new(&mut out, false)).unwrap();
         String::from_utf8(out).unwrap()
     }
 
@@ -148,7 +146,7 @@ mod tests {
             format!("git -C {d} diff --cached --quiet -- {d}/modules/m/files/home/.config/a");
         let fake = FakeRunner::new().with(diff.clone(), Reply::exit(1, "", ""));
         let out = run(tmp.path(), &fake, &w);
-        assert_eq!(out, "committed: domus fetch: ~/.config/a\n");
+        assert_eq!(out, "✓ Committed: domus fetch: ~/.config/a\n");
         let path = format!("{d}/modules/m/files/home/.config/a");
         assert_eq!(
             fake.command_lines(),
