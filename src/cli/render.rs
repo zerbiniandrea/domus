@@ -21,7 +21,7 @@ pub struct RenderOptions {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Paint {
+pub(crate) enum Paint {
     Bold,
     Green,
     Red,
@@ -44,7 +44,7 @@ impl Paint {
 }
 
 /// `text` in `paint` when `color` is on.
-pub(super) fn paint(color: bool, paint: Paint, text: &str) -> String {
+pub(crate) fn paint(color: bool, paint: Paint, text: &str) -> String {
     if color {
         format!("\x1b[{}m{text}\x1b[0m", paint.code())
     } else {
@@ -424,7 +424,7 @@ pub fn summary_line(s: &Summary) -> String {
 }
 
 /// One line: what `apply` did.
-pub fn applied_line(a: &Applied) -> String {
+pub fn applied_line(a: &Applied, color: bool) -> String {
     let helper = a.aur_helper.then(|| "AUR helper built".to_owned());
     let parts: Vec<String> = helper
         .into_iter()
@@ -441,10 +441,11 @@ pub fn applied_line(a: &Applied) -> String {
             .map(|(n, one, many)| plural(n, one, many)),
         )
         .collect();
+    let mark = paint(color, Paint::Green, "✓");
     if parts.is_empty() {
-        "Done.".to_owned()
+        format!("{mark} Done")
     } else {
-        format!("Done: {}.", parts.join(", "))
+        format!("{mark} Done: {}", parts.join(", "))
     }
 }
 
@@ -638,10 +639,10 @@ mod tests {
             ..Applied::default()
         };
         assert_eq!(
-            applied_line(&a),
-            "Done: AUR helper built, 2 packages installed."
+            applied_line(&a, false),
+            "✓ Done: AUR helper built, 2 packages installed"
         );
-        assert_eq!(applied_line(&Applied::default()), "Done.");
+        assert_eq!(applied_line(&Applied::default(), false), "✓ Done");
     }
 
     #[test]

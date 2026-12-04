@@ -383,17 +383,9 @@ struct TerminalAsk {
 }
 
 impl TerminalAsk {
-    /// `? <prompt> <hint> `, then the answer.
-    fn read(&mut self, prompt: &str, hint: &str) -> Result<String> {
+    fn read(&mut self, text: &str, hint: &str) -> Result<String> {
         self.prompted = true;
-        let marker = render::paint(self.color, Paint::Cyan, "?");
-        let prompt = render::paint(self.color, Paint::Bold, prompt);
-        let hint = if hint.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", render::paint(self.color, Paint::Dim, hint))
-        };
-        read_answer(&format!("{marker} {prompt}{hint} "))
+        read_answer(&prompt(self.color, text, hint))
     }
 }
 
@@ -427,6 +419,18 @@ impl init::Ask for TerminalAsk {
     fn prompted(&self) -> bool {
         self.prompted
     }
+}
+
+/// `? <text> <hint> `: a question, styled the same in every command.
+fn prompt(color: bool, text: &str, hint: &str) -> String {
+    let marker = render::paint(color, Paint::Cyan, "?");
+    let text = render::paint(color, Paint::Bold, text);
+    let hint = if hint.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", render::paint(color, Paint::Dim, hint))
+    };
+    format!("{marker} {text}{hint} ")
 }
 
 fn read_answer(prompt: &str) -> Result<String> {
@@ -546,8 +550,13 @@ fn cmd_apply(ws: &Workspace, opts: RenderOptions, yes: bool, force: bool) -> Res
             summary.conflicts
         );
     }
-    if summary.has_work() && !yes && !confirm()? {
+    let work = summary.has_work();
+    if work && !yes && !confirm(opts.color)? {
         bail!("aborted");
+    }
+    if work {
+        // The progress lines start apart from the plan or the answer above them.
+        println!();
     }
     let applied = apply::execute(
         &plan,
@@ -557,29 +566,24 @@ fn cmd_apply(ws: &Workspace, opts: RenderOptions, yes: bool, force: bool) -> Res
             runner: &ProcessRunner,
             privileged: &ws.sudo(),
             wayland_display: wayland_display(),
+            color: opts.color,
         },
         &mut state,
         &mut io::stdout().lock(),
     )?;
-    if summary.has_work() {
-        println!("{}", render::applied_line(&applied));
+    if work {
+        println!("\n{}", render::applied_line(&applied, opts.color));
     }
     Ok(Outcome::Clean)
 }
 
 /// Asks `Proceed? [y/N]` on the terminal.
-fn confirm() -> Result<bool> {
+fn confirm(color: bool) -> Result<bool> {
     let stdin = io::stdin();
     if !stdin.is_terminal() {
         bail!("stdin is not a terminal; pass --yes to apply without confirmation");
     }
-    print!("Proceed? [y/N] ");
-    io::stdout().flush().context("cannot write output")?;
-    let mut answer = String::new();
-    stdin
-        .lock()
-        .read_line(&mut answer)
-        .context("cannot read the answer")?;
+    let answer = read_answer(&prompt(color, "Proceed?", "[y/N]"))?;
     Ok(matches!(
         answer.trim().to_ascii_lowercase().as_str(),
         "y" | "yes"

@@ -12,6 +12,7 @@ use crate::backend::{
     CommandRunner, StepContext, StepOutcome, bootstrap_aur_helper, naming, package_backend,
     run_step, unit_backend,
 };
+use crate::cli::render::{Paint, paint};
 use crate::files::{Privileged, Side, State, write_live};
 use crate::model::{Config, Target};
 use crate::plan::{
@@ -31,6 +32,8 @@ pub struct ApplyContext<'a> {
     pub privileged: &'a dyn Privileged,
     /// `WAYLAND_DISPLAY`, as given to the plan.
     pub wayland_display: Option<OsString>,
+    /// Use ANSI colors in the progress lines.
+    pub color: bool,
 }
 
 /// What [`execute`] did.
@@ -99,7 +102,15 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    /// `==> <what>`: one action starts. Commands print their own output after it.
     fn say(&mut self, line: std::fmt::Arguments<'_>) -> Result<()> {
+        let arrow = paint(self.ctx.color, Paint::Cyan, "==>");
+        writeln!(self.out, "{arrow} {line}").context("cannot write output")
+    }
+
+    /// Something left out, dimmed: the plan already said why.
+    fn skipped(&mut self, line: std::fmt::Arguments<'_>) -> Result<()> {
+        let line = paint(self.ctx.color, Paint::Dim, &line.to_string());
         writeln!(self.out, "{line}").context("cannot write output")
     }
 
@@ -139,7 +150,7 @@ impl Run<'_, '_> {
 
     fn install(&mut self, p: &PackagePlan) -> Result<()> {
         self.say(format_args!(
-            "==> installing {} packages: {}",
+            "installing {} packages: {}",
             p.source,
             p.names.join(" ")
         ))?;
@@ -152,7 +163,7 @@ impl Run<'_, '_> {
     }
 
     fn aur_bootstrap(&mut self, b: &AurBootstrap) -> Result<()> {
-        self.say(format_args!("==> building {} from the AUR", b.helper))?;
+        self.say(format_args!("building {} from the AUR", b.helper))?;
         bootstrap_aur_helper(self.ctx.runner, self.ctx.target, &b.helper)
             .with_context(|| format!("cannot build the AUR helper `{}`", b.helper))?;
         self.applied.aur_helper = true;
@@ -183,7 +194,7 @@ impl Run<'_, '_> {
                     f.entry.tracked
                 );
             }
-            self.say(format_args!("==> writing {}{how}", f.entry.tracked))?;
+            self.say(format_args!("writing {}{how}", f.entry.tracked))?;
             let hash = write_live(&f.entry, self.ctx.target, content, self.ctx.privileged)
                 .with_context(|| format!("cannot write {}", f.entry.tracked))?;
             self.state.record(&f.entry.tracked, hash);
@@ -203,7 +214,7 @@ impl Run<'_, '_> {
         };
         for s in steps {
             if let Some(reason) = &s.skip {
-                self.say(format_args!(
+                self.skipped(format_args!(
                     "==> skipping {} step of {}: {reason}",
                     s.phase, s.module
                 ))?;
@@ -215,11 +226,11 @@ impl Run<'_, '_> {
                 .modules
                 .get(&s.module)
                 .with_context(|| format!("module `{}` is not in the config", s.module))?;
-            self.say(format_args!("==> running {} step of {}", s.phase, s.module))?;
+            self.say(format_args!("running {} step of {}", s.phase, s.module))?;
             match run_step(module, s.phase, &s.step, &step_ctx)? {
                 StepOutcome::Ran => self.applied.steps += 1,
                 StepOutcome::Skipped { reason } => {
-                    self.say(format_args!("    skipped: {reason}"))?;
+                    self.skipped(format_args!("    skipped: {reason}"))?;
                 }
             }
         }
@@ -236,7 +247,7 @@ impl Run<'_, '_> {
             }
             let scope = u.unit.scope;
             self.say(format_args!(
-                "==> enabling {scope} unit {} ({})",
+                "enabling {scope} unit {} ({})",
                 u.unit.name, u.module
             ))?;
             unit_backend(scope, self.ctx.runner, self.ctx.target)
@@ -255,13 +266,13 @@ impl Run<'_, '_> {
         let naming = naming(scope);
         if let Some(reason) = &r.skip {
             let reload = naming.reload_name().unwrap_or("reload");
-            self.say(format_args!(
+            self.skipped(format_args!(
                 "==> skipping {reload} of {scope} units: {reason}"
             ))?;
             return Ok(());
         }
         if let Some(reload) = naming.reload_name() {
-            self.say(format_args!("==> reloading {scope} units ({reload})"))?;
+            self.say(format_args!("reloading {scope} units ({reload})"))?;
         }
         let backend = unit_backend(scope, self.ctx.runner, self.ctx.target);
         backend
@@ -281,7 +292,7 @@ impl Run<'_, '_> {
                 Vec::new()
             };
             for name in active {
-                self.say(format_args!("==> restarting {scope} unit {name}"))?;
+                self.say(format_args!("restarting {scope} unit {name}"))?;
                 backend
                     .restart(scope, &name)
                     .with_context(|| format!("cannot restart {scope} unit `{name}`"))?;
@@ -337,6 +348,17 @@ mod tests {
         target: &Target,
         state: &mut State,
     ) -> Outcome {
+        apply_colored(w, plan, runner, target, state, false)
+    }
+
+    fn apply_colored(
+        w: &World,
+        plan: &Plan,
+        runner: &FakeRunner,
+        target: &Target,
+        state: &mut State,
+        color: bool,
+    ) -> Outcome {
         let privileged = NoPrivileged::default();
         let mut out = Vec::new();
         let result = execute(
@@ -347,6 +369,7 @@ mod tests {
                 runner,
                 privileged: &privileged,
                 wayland_display: None,
+                color,
             },
             state,
             &mut out,
@@ -397,6 +420,18 @@ mod tests {
             force: false,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn progress_arrows_are_colored_on_a_terminal() {
+        let mut w = World::new();
+        track_home(w.module("m"), ".config/x");
+        w.repo("m", ".config/x", "x\n", 0o644);
+        let (target, mut state, runner) = (w.target(), State::default(), FakeRunner::new());
+        let plan = plan_only(&w, &runner, &state);
+        let o = apply_colored(&w, &plan, &runner, &target, &mut state, true);
+        o.result.unwrap();
+        assert_eq!(o.out, "\x1b[36m==>\x1b[0m writing ~/.config/x\n");
     }
 
     #[test]
@@ -697,6 +732,7 @@ mod tests {
                 runner,
                 privileged: &privileged,
                 wayland_display: None,
+                color: false,
             },
             &mut state,
             &mut out,
@@ -999,6 +1035,7 @@ mod tests {
                 runner: &runner,
                 privileged: &privileged,
                 wayland_display: None,
+                color: false,
             },
             &mut state,
             &mut out,

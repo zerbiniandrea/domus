@@ -7,6 +7,8 @@ files
   + ~/.config/kitty/kitty.conf (kitty): new, mode 600
 
 Plan: write 2 files.
+
 ==> writing /etc/hostname
 ==> writing ~/.config/kitty/kitty.conf
-Done: 2 files written.
+
+✓ Done: 2 files written
