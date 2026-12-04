@@ -8,3 +8,5 @@ src = "src"
 site-url = "/domus/"
 git-repository-url = "https://github.com/zerbiniandrea/domus"
 edit-url-template = "https://github.com/zerbiniandrea/domus/edit/main/docs/{path}"
+preferred-dark-theme = "ayu"
+additional-css = ["theme/custom.css"]

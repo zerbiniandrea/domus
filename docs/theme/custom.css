@@ -1,0 +1,138 @@
+/* A light pass over the stock mdBook look. It reads only the theme
+   variables, so every theme (light, ayu, coal...) keeps its own colours. */
+
+:root {
+    --content-max-width: 800px;
+    --mono-font: ui-monospace, "JetBrains Mono", "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;
+    --soft-bg: color-mix(in srgb, var(--fg) 5%, transparent);
+    --soft-border: color-mix(in srgb, var(--fg) 14%, transparent);
+}
+
+html {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Open Sans", sans-serif;
+}
+
+code {
+    font-family: var(--mono-font);
+}
+
+.content main {
+    line-height: 1.7;
+}
+
+/* Headings: smaller and tighter than the defaults, with clear section breaks. */
+
+.content h1,
+.content h2,
+.content h3 {
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+}
+
+.content h1 {
+    font-size: 2.2em;
+    margin-block: 0.4em 0.8em;
+}
+
+.content h2 {
+    font-size: 1.5em;
+    margin-block-start: 2em;
+    padding-block-end: 0.3em;
+    border-block-end: 1px solid var(--soft-border);
+}
+
+.content h3 {
+    font-size: 1.2em;
+    margin-block-start: 1.6em;
+}
+
+/* Code. */
+
+:not(pre) > code {
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    background: var(--soft-bg);
+    font-size: 0.875em;
+}
+
+.content pre {
+    border-radius: 8px;
+    border: 1px solid var(--soft-border);
+}
+
+.content pre > .hljs {
+    padding: 0.9em 1.1em;
+    border-radius: 8px;
+    font-size: 0.875em;
+    line-height: 1.5;
+}
+
+/* Tables: the reference pages are mostly key/meaning tables. */
+
+.content table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid var(--soft-border);
+    border-radius: 8px;
+    overflow: hidden;
+    font-size: 0.925em;
+    line-height: 1.5;
+}
+
+.content table thead {
+    background: var(--soft-bg);
+}
+
+.content table thead th {
+    text-align: start;
+    font-weight: 600;
+}
+
+.content table td,
+.content table th {
+    padding: 0.55em 0.9em;
+    border: none;
+    border-block-end: 1px solid var(--soft-border);
+    vertical-align: top;
+}
+
+.content table tbody tr:last-child td {
+    border-block-end: none;
+}
+
+.content table tbody tr:nth-child(2n) {
+    background: transparent;
+}
+
+.content table td:first-child code {
+    white-space: nowrap;
+}
+
+/* Quotes. */
+
+.content blockquote {
+    margin-inline: 0;
+    padding: 0.2em 1em;
+    border: none;
+    border-inline-start: 3px solid var(--links);
+    border-radius: 0 6px 6px 0;
+    background: var(--soft-bg);
+}
+
+/* Sidebar. */
+
+.sidebar .chapter li.chapter-item {
+    line-height: 1.4;
+    margin-block-start: 0.5em;
+}
+
+.sidebar .chapter li.part-title {
+    margin-block: 1.4em 0.4em;
+    font-size: 0.75em;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    opacity: 0.7;
+}
