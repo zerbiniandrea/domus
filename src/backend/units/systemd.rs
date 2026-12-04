@@ -330,7 +330,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::backend::runner::{FakeRunner, Reply};
+    use crate::backend::testutil::{FakeRunner, Reply};
 
     fn target(root: &str) -> Target {
         Target {

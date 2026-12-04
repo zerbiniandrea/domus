@@ -132,25 +132,6 @@ pub fn tracked_from_live(target: &Target, live: &Path) -> Result<TrackedPath> {
     Ok(tracked)
 }
 
-/// Inverse of [`repo_path`]: the tracked path a file under `<module_dir>/files/` stands for.
-pub fn tracked_from_repo(module_dir: &Path, repo: &Path) -> Result<TrackedPath> {
-    let files = module_dir.join(FILES_DIR);
-    let outside = || FilesError::OutsideRoot {
-        path: repo.to_path_buf(),
-        base: files.clone(),
-    };
-    let rel = repo.strip_prefix(&files).map_err(|_| outside())?;
-    let tracked = if let Ok(p) = rel.strip_prefix(HOME_DIR) {
-        TrackedPath::Home(p.to_path_buf())
-    } else if let Ok(p) = rel.strip_prefix(ROOT_DIR) {
-        TrackedPath::Root(p.to_path_buf())
-    } else {
-        return Err(outside());
-    };
-    tracked.validate()?;
-    Ok(tracked)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,14 +156,6 @@ mod tests {
         let live = live_path(&t, &tracked).unwrap();
         assert_eq!(live, Path::new("/r/home/test/.config/kitty/kitty.conf"));
         assert_eq!(tracked_from_live(&t, &live).unwrap(), tracked);
-        assert_eq!(
-            tracked_from_repo(
-                Path::new("/cfg/modules/kitty"),
-                Path::new("/cfg/modules/kitty/files/home/.config/kitty/kitty.conf")
-            )
-            .unwrap(),
-            tracked
-        );
     }
 
     #[test]
@@ -196,14 +169,6 @@ mod tests {
         let live = live_path(&t, &tracked).unwrap();
         assert_eq!(live, Path::new("/r/etc/sysctl.d/99-sysrq.conf"));
         assert_eq!(tracked_from_live(&t, &live).unwrap(), tracked);
-        assert_eq!(
-            tracked_from_repo(
-                Path::new("/m"),
-                Path::new("/m/files/root/etc/sysctl.d/99-sysrq.conf")
-            )
-            .unwrap(),
-            tracked
-        );
     }
 
     #[test]
@@ -265,9 +230,6 @@ mod tests {
         ));
         assert!(tracked_from_live(&t, Path::new("/r/../etc/passwd")).is_err());
         assert!(tracked_from_live(&t, Path::new("/r")).is_err());
-        assert!(tracked_from_repo(Path::new("/m"), Path::new("/m/files/other/x")).is_err());
-        assert!(tracked_from_repo(Path::new("/m"), Path::new("/m/files/root/../x")).is_err());
-        assert!(tracked_from_repo(Path::new("/m"), Path::new("/elsewhere/x")).is_err());
     }
 
     #[test]

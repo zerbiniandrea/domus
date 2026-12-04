@@ -73,11 +73,11 @@ impl Privileged for FakePrivileged {
 
     fn read(&self, path: &Path) -> Result<FileContent> {
         self.calls.borrow_mut().push(Call::Read(path.to_path_buf()));
-        self.content
-            .clone()
-            .ok_or_else(|| FilesError::MissingSource {
-                path: path.to_path_buf(),
-            })
+        self.content.clone().ok_or_else(|| FilesError::Io {
+            op: "read",
+            path: path.to_path_buf(),
+            source: std::io::ErrorKind::NotFound.into(),
+        })
     }
 
     fn install(&self, src: &Path, dest: &Path, mode: u32) -> Result<()> {

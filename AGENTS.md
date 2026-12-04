@@ -21,7 +21,7 @@ To add a page, add it to `docs/src/SUMMARY.md` and to `GUIDE` in `src/cli/init.r
 | `src/platform.rs` | Detect the platform. |
 | `src/graph.rs` | The enabled set and the order. |
 | `src/files/` | Path mapping, expansion, hashing, the state store, the 3-way classification (`sync.rs`), file operations, sudo access (`privileged.rs`) and symlink adoption (`adopt.rs`). |
-| `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`), real and fake. |
+| `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`). The fake runner for tests is in `testutil.rs`. |
 | `src/backend/units/` | Everything specific to a service manager, picked for each scope: `UnitNaming` and `UnitBackend`, with systemd in `systemd.rs` and launchd in `launchd.rs`. |
 | `src/plan.rs` | Build the plan as pure data. |
 | `src/apply.rs` | Run a plan, then record and save the state. |
@@ -49,7 +49,7 @@ Tests never touch the real system: no real `pacman`, `systemctl`, `sudo` or `$HO
 
 | Kind | Where | Use |
 |---|---|---|
-| Unit tests | `#[cfg(test)] mod tests` at the bottom of the file, `src/config/tests.rs` for config | Logic. `FakeRunner` (`src/backend/runner.rs`) fakes commands, `FakePrivileged` (`src/files/testutil.rs`) fakes sudo file access, and a temp folder is the `--root`. |
+| Unit tests | `#[cfg(test)] mod tests` at the bottom of the file, `src/config/tests.rs` for config | Logic. `FakeRunner` (`src/backend/testutil.rs`) fakes commands, `FakePrivileged` (`src/files/testutil.rs`) fakes sudo file access, and a temp folder is the `--root`. |
 | CLI tests | `tests/cli.rs` (assert_cmd and insta) | Flows that start from the fixture trees in `tests/fixtures/`. Per-test edits stay in Rust next to the assertions. See `tests/fixtures/README.md`. |
 | trycmd cases | `tests/cmd/<case>.toml` with `.stdout`, `.stderr` and `.in`, registered in `tests/cmd.rs` | One binary run for each case, mostly config errors: "this input prints that". |
 

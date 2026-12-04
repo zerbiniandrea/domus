@@ -28,17 +28,13 @@ mod sync;
 
 pub use diff::unified_diff;
 pub use error::FilesError;
-pub use expand::{ExpandWarning, Expansion, FileEntry, Side, expand_enabled, expand_module};
+pub use expand::{ExpandWarning, FileEntry, Side, expand_enabled};
 pub use hash::{FileContent, FileHash};
 pub use leftover::{Leftovers, claimed, find_leftovers};
-pub use ops::{
-    apply, fetch, read_live, read_live_path, read_repo, remove_live, write_live, write_repo,
-};
-pub use paths::{
-    home_in_root, live_path, module_repo_path, repo_path, tracked_from_live, tracked_from_repo,
-};
+pub use ops::{read_live, read_live_path, read_repo, remove_live, write_live, write_repo};
+pub use paths::{home_in_root, live_path, module_repo_path, repo_path, tracked_from_live};
 pub use privileged::{EntryKind, Privileged, Sudo};
-pub use state::{STATE_VERSION, State, StateEntry, state_path};
+pub use state::State;
 pub use sync::{ConflictReason, Inspection, Status, classify, inspect};
 
 /// Result alias for this module.

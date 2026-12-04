@@ -157,13 +157,6 @@ pub struct FilePlan {
     pub action: FileAction,
 }
 
-impl FilePlan {
-    /// The sync status of the file.
-    pub fn status(&self) -> Status {
-        self.inspection.status
-    }
-}
-
 /// What `apply` does with a tracked file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileAction {

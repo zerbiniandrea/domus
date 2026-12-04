@@ -13,13 +13,6 @@ pub(crate) const MODE_MASK: u32 = 0o7777;
 #[serde(transparent)]
 pub struct FileHash(String);
 
-impl FileHash {
-    /// The `sha256:<hex>` string.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
 impl fmt::Display for FileHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -76,8 +69,8 @@ mod tests {
     #[test]
     fn known_value_and_format() {
         let h = FileContent::new(b"hello world".to_vec(), 0o100_644).hash();
-        assert!(h.as_str().starts_with("sha256:"));
-        assert_eq!(h.as_str().len(), 7 + 64);
+        assert!(h.to_string().starts_with("sha256:"));
+        assert_eq!(h.to_string().len(), 7 + 64);
         // Stable across runs: pin it.
         let mut hasher = Sha256::new();
         hasher.update(b"hello world");
@@ -86,7 +79,7 @@ mod tests {
         for b in hasher.finalize() {
             write!(expected, "{b:02x}").unwrap();
         }
-        assert_eq!(h.as_str(), format!("sha256:{expected}"));
+        assert_eq!(h.to_string(), format!("sha256:{expected}"));
     }
 
     #[test]

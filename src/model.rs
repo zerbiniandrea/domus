@@ -162,37 +162,21 @@ impl fmt::Display for TrackedPath {
     }
 }
 
-/// Execution phases, in order.
+/// The phases that run steps, in order. Packages, files and units have phases of their own
+/// between them (see docs/src/commands.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Phase {
     /// Steps that must run before package installs (repos, flatpak remotes).
     Prepare,
-    Packages,
-    Files,
     System,
-    Units,
     Session,
-}
-
-impl Phase {
-    pub const ALL: [Self; 6] = [
-        Self::Prepare,
-        Self::Packages,
-        Self::Files,
-        Self::System,
-        Self::Units,
-        Self::Session,
-    ];
 }
 
 impl fmt::Display for Phase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Prepare => "prepare",
-            Self::Packages => "packages",
-            Self::Files => "files",
             Self::System => "system",
-            Self::Units => "units",
             Self::Session => "session",
         })
     }

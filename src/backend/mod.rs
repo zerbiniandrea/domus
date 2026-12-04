@@ -8,15 +8,14 @@ mod error;
 mod packages;
 mod runner;
 mod steps;
+#[cfg(test)]
+mod testutil;
 mod units;
 
 pub use error::BackendError;
-pub use packages::{
-    AUR_BUILD_DEPS, Apt, Aur, Dnf, Flatpak, Homebrew, PackageBackend, Pacman, Zypper,
-    bootstrap_aur_helper, desired_packages, package_backend,
-};
-pub use runner::{
-    Cmd, CmdOutput, CmdStatus, CommandRunner, FakeRunner, Invocation, ProcessRunner, Reply,
-};
+pub use packages::{bootstrap_aur_helper, desired_packages, package_backend};
+pub use runner::{Cmd, CmdOutput, CommandRunner, ProcessRunner};
 pub use steps::{StepContext, StepOutcome, run_step};
-pub use units::{Systemctl, Systemd, UnitBackend, UnitNaming, naming, unit_backend};
+#[cfg(test)]
+pub use testutil::{FakeRunner, Reply};
+pub use units::{naming, unit_backend};

@@ -24,23 +24,7 @@ pub struct StepContext<'a> {
     pub wayland_display: Option<OsString>,
 }
 
-impl<'a> StepContext<'a> {
-    /// A context taking `WAYLAND_DISPLAY` from domus's own process environment.
-    pub fn from_env(
-        runner: &'a dyn CommandRunner,
-        target: &'a Target,
-        config_dir: &'a Path,
-        platform: Platform,
-    ) -> Self {
-        Self {
-            runner,
-            target,
-            config_dir,
-            platform,
-            wayland_display: std::env::var_os("WAYLAND_DISPLAY"),
-        }
-    }
-
+impl StepContext<'_> {
     /// Why a step of `phase` would be skipped in this context, if it would. On macOS there
     /// is no display variable to go by: the user running domus on the live system is
     /// taken to be in their session.
@@ -117,7 +101,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::backend::runner::{FakeRunner, ProcessRunner, Reply};
+    use crate::backend::runner::ProcessRunner;
+    use crate::backend::testutil::{FakeRunner, Reply};
     use crate::model::ModuleName;
 
     fn module(dir: &Path) -> Module {

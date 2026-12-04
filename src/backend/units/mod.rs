@@ -126,7 +126,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::backend::runner::FakeRunner;
+    use crate::backend::testutil::FakeRunner;
 
     #[test]
     fn scopes_map_to_systemd() {

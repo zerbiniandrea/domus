@@ -48,25 +48,6 @@ pub fn remove_live(live: &Path, target: &Target, privileged: &dyn Privileged) ->
     }
 }
 
-/// `apply` for one entry: copies the repo file over the live one (repo → live) and
-/// returns the new base hash to record in the state.
-pub fn apply(entry: &FileEntry, target: &Target, privileged: &dyn Privileged) -> Result<FileHash> {
-    let content = read_repo(entry)?.ok_or_else(|| FilesError::MissingSource {
-        path: entry.repo.clone(),
-    })?;
-    write_live(entry, target, &content, privileged)
-}
-
-/// `fetch` for one entry: copies the live file over the repo copy (live → repo) and
-/// returns the new base hash to record in the state.
-pub fn fetch(entry: &FileEntry, target: &Target, privileged: &dyn Privileged) -> Result<FileHash> {
-    let content =
-        read_live(entry, target, privileged)?.ok_or_else(|| FilesError::MissingSource {
-            path: entry.live.clone(),
-        })?;
-    write_repo(entry, &content)
-}
-
 /// Writes `content` to the live path of `entry` and returns its hash.
 ///
 /// Atomic, creates parent directories and sets the mode exactly. On the live system,
@@ -213,6 +194,11 @@ mod tests {
         }
     }
 
+    /// What `apply` does for one entry: the repo copy over the live file.
+    fn apply_entry(e: &FileEntry, t: &Target, fake: &FakePrivileged) -> Result<FileHash> {
+        write_live(e, t, &read_repo(e)?.expect("repo file exists"), fake)
+    }
+
     fn mode_of(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o7777
     }
@@ -234,7 +220,7 @@ mod tests {
         put(&e.repo, "#!/bin/sh\n", 0o750);
         let fake = FakePrivileged::default();
 
-        let hash = apply(&e, &t, &fake).unwrap();
+        let hash = apply_entry(&e, &t, &fake).unwrap();
 
         assert_eq!(fs::read_to_string(&e.live).unwrap(), "#!/bin/sh\n");
         assert_eq!(mode_of(&e.live), 0o750);
@@ -251,7 +237,7 @@ mod tests {
         put(&e.repo, "new\n", 0o600);
         put(&e.live, "old\n", 0o644);
         let fake = FakePrivileged::default();
-        apply(&e, &t, &fake).unwrap();
+        apply_entry(&e, &t, &fake).unwrap();
         assert_eq!(fs::read_to_string(&e.live).unwrap(), "new\n");
         assert_eq!(mode_of(&e.live), 0o600);
         assert!(fake.calls().is_empty(), "root != / must never use sudo");
@@ -265,27 +251,12 @@ mod tests {
         put(&e.live, "live\n", 0o640);
         let fake = FakePrivileged::default();
 
-        let hash = fetch(&e, &t, &fake).unwrap();
+        let content = read_live(&e, &t, &fake).unwrap().unwrap();
+        let hash = write_repo(&e, &content).unwrap();
 
         assert_eq!(fs::read_to_string(&e.repo).unwrap(), "live\n");
         assert_eq!(mode_of(&e.repo), 0o640);
         assert_eq!(hash, read_repo(&e).unwrap().unwrap().hash());
-    }
-
-    #[test]
-    fn missing_source_is_an_error() {
-        let tmp = tempfile::tempdir().unwrap();
-        let t = target(tmp.path());
-        let e = entry(tmp.path(), TrackedPath::Home("x".into()));
-        let fake = FakePrivileged::default();
-        assert!(matches!(
-            apply(&e, &t, &fake),
-            Err(FilesError::MissingSource { .. })
-        ));
-        assert!(matches!(
-            fetch(&e, &t, &fake),
-            Err(FilesError::MissingSource { .. })
-        ));
     }
 
     #[test]
@@ -358,7 +329,7 @@ mod tests {
         };
         put(&e.repo, "sys\n", 0o644);
 
-        let hash = apply(&e, &t, &fake).unwrap();
+        let hash = apply_entry(&e, &t, &fake).unwrap();
 
         assert_eq!(hash, FileContent::new(b"sys\n".to_vec(), 0o644).hash());
         assert_eq!(

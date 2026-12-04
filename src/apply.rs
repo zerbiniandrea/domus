@@ -602,7 +602,7 @@ mod tests {
             fs::read_to_string(w.live_path(".config/x")).unwrap(),
             "live\n"
         );
-        assert!(o.state.is_empty());
+        assert_eq!(o.state.paths(), Vec::<TrackedPath>::new());
 
         let o = plan_and_apply(&w, &FakeRunner::new(), true);
         o.result.unwrap();
@@ -783,7 +783,7 @@ mod tests {
                 "==> installing flatpak packages: org.app",
             ]
         );
-        assert!(o.state.is_empty());
+        assert_eq!(o.state.paths(), Vec::<TrackedPath>::new());
     }
 
     #[test]
@@ -926,7 +926,7 @@ mod tests {
         let o = plan_and_apply(&w, &runner, false);
         assert!(o.result.is_err());
         assert!(!w.live_path(".config/x").exists());
-        assert!(o.state.is_empty());
+        assert_eq!(o.state.paths(), Vec::<TrackedPath>::new());
     }
 
     fn unit_world() -> World {

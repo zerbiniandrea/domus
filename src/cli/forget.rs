@@ -177,7 +177,7 @@ mod tests {
                 err.to_string(),
                 format!("~/{bad} is not a leftover file: `domus status` lists them")
             );
-            assert_eq!(st.len(), 2);
+            assert_eq!(st.paths(), [home("kept"), home("old")]);
         }
     }
 
@@ -221,7 +221,7 @@ mod tests {
                 "{name}"
             );
             assert!(live("a").exists(), "{name}");
-            assert_eq!(st.len(), 2, "{name}");
+            assert_eq!(st.paths(), [home("a"), home("b")], "{name}");
         }
     }
 }

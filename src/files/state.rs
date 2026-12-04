@@ -114,11 +114,6 @@ impl State {
         self.files.remove(&tracked.to_string()).map(|e| e.hash)
     }
 
-    /// All records, keyed by display path, in sorted order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &FileHash)> {
-        self.files.iter().map(|(k, v)| (k.as_str(), &v.hash))
-    }
-
     /// The recorded paths, sorted. A key that is not a valid tracked path (a hand-edited
     /// state file) is left out with a warning.
     pub fn paths(&self) -> Vec<TrackedPath> {
@@ -132,16 +127,6 @@ impl State {
                 parsed
             })
             .collect()
-    }
-
-    /// Number of records.
-    pub fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    /// Whether there are no records.
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
     }
 }
 
@@ -186,7 +171,10 @@ mod tests {
     #[test]
     fn missing_file_is_empty() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(State::load(&target(tmp.path())).unwrap().is_empty());
+        assert_eq!(
+            State::load(&target(tmp.path())).unwrap().paths(),
+            Vec::<TrackedPath>::new()
+        );
     }
 
     #[test]
@@ -211,7 +199,6 @@ mod tests {
         let loaded = State::load(&t).unwrap();
         assert_eq!(loaded, state);
         assert_eq!(loaded.base(&kitty), Some(&hash("a")));
-        assert_eq!(loaded.len(), 2);
 
         let path = state_path(&t).unwrap();
         let json: serde_json::Value =
@@ -219,11 +206,11 @@ mod tests {
         assert_eq!(json["version"], 1);
         assert_eq!(
             json["files"]["~/.config/kitty/kitty.conf"]["hash"],
-            hash("a").as_str()
+            hash("a").to_string()
         );
         assert_eq!(
             json["files"]["/etc/sysctl.d/99.conf"]["hash"],
-            hash("b").as_str()
+            hash("b").to_string()
         );
 
         // Only the state file is left in its directory: no temp files.

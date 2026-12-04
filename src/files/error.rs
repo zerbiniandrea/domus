@@ -76,12 +76,6 @@ pub enum FilesError {
         /// The offending path.
         path: PathBuf,
     },
-    /// The source side of a copy does not exist.
-    #[error("{} does not exist", path.display())]
-    MissingSource {
-        /// The missing path.
-        path: PathBuf,
-    },
     /// An external (privileged) command failed.
     #[error("`{command}` failed: {message}")]
     Command {

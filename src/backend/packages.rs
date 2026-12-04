@@ -47,9 +47,6 @@ pub fn desired_packages(
 
 /// A package manager domus can query and install with. Removal is out of scope.
 pub trait PackageBackend {
-    /// Which [`Source`] this backend serves.
-    fn source(&self) -> Source;
-
     /// Names (or flatpak application IDs) currently installed.
     fn installed(&self) -> Result<BTreeSet<String>, BackendError>;
 
@@ -107,10 +104,6 @@ impl<'a> Pacman<'a> {
 }
 
 impl PackageBackend for Pacman<'_> {
-    fn source(&self) -> Source {
-        Source::Pacman
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         pacman_installed(self.runner, self.target)
     }
@@ -152,10 +145,6 @@ impl<'a> Aur<'a> {
 }
 
 impl PackageBackend for Aur<'_> {
-    fn source(&self) -> Source {
-        Source::Aur
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         pacman_installed(self.runner, self.target)
     }
@@ -249,10 +238,6 @@ impl<'a> Flatpak<'a> {
 }
 
 impl PackageBackend for Flatpak<'_> {
-    fn source(&self) -> Source {
-        Source::Flatpak
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         self.require_live()?;
         let cmd = Cmd::new("flatpak").args(["list", "--app", "--columns=application"]);
@@ -302,10 +287,6 @@ impl<'a> Apt<'a> {
 }
 
 impl PackageBackend for Apt<'_> {
-    fn source(&self) -> Source {
-        Source::Apt
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         self.require_live()?;
         let cmd = Cmd::new("dpkg-query").args([
@@ -351,10 +332,6 @@ impl<'a> Dnf<'a> {
 }
 
 impl PackageBackend for Dnf<'_> {
-    fn source(&self) -> Source {
-        Source::Dnf
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         rpm_installed(self.runner, self.target)
     }
@@ -394,10 +371,6 @@ impl<'a> Zypper<'a> {
 }
 
 impl PackageBackend for Zypper<'_> {
-    fn source(&self) -> Source {
-        Source::Zypper
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         rpm_installed(self.runner, self.target)
     }
@@ -436,14 +409,6 @@ impl<'a> Homebrew<'a> {
 }
 
 impl PackageBackend for Homebrew<'_> {
-    fn source(&self) -> Source {
-        if self.cask {
-            Source::Cask
-        } else {
-            Source::Brew
-        }
-    }
-
     fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
         let kind = if self.cask { "--cask" } else { "--formula" };
         let cmd = Cmd::new("brew").args(["list", kind, "-1"]);
@@ -563,7 +528,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::backend::runner::{FakeRunner, Reply};
+    use crate::backend::testutil::{FakeRunner, Reply};
     use crate::model::PackageSpec;
 
     fn live() -> Target {
@@ -651,7 +616,6 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new().with("pacman -Qq", Reply::ok("git\n\nvim\n  base  \n"));
         let pacman = Pacman::new(&fake, &target);
-        assert_eq!(pacman.source(), Source::Pacman);
         assert_eq!(pacman.installed().unwrap(), set(&["base", "git", "vim"]));
         pacman.install(&names(&["git", "htop"])).unwrap();
         assert_eq!(
@@ -684,7 +648,6 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new().with("pacman -Qq", Reply::ok("paru-bin\n"));
         let aur = Aur::new(&fake, &target, Some("paru"));
-        assert_eq!(aur.source(), Source::Aur);
         assert_eq!(aur.installed().unwrap(), set(&["paru-bin"]));
         aur.install(&names(&["visual-studio-code-bin"])).unwrap();
         assert_eq!(
@@ -804,8 +767,7 @@ mod tests {
             "flatpak list --app --columns=application",
             Reply::ok("Application ID\n\napp.zen_browser.zen\ncom.github.tchx84.Flatseal\n\n"),
         );
-        let flatpak = Flatpak::new(&fake, &target);
-        assert_eq!(flatpak.source(), Source::Flatpak);
+        let flatpak = package_backend(Source::Flatpak, &fake, &target, None);
         assert_eq!(
             flatpak.installed().unwrap(),
             set(&["app.zen_browser.zen", "com.github.tchx84.Flatseal"])
@@ -868,7 +830,6 @@ mod tests {
             Source::Flatpak,
         ] {
             let backend = package_backend(source, &fake, &target, Some("paru"));
-            assert_eq!(backend.source(), source);
             backend.install(&[]).unwrap();
         }
         assert_eq!(fake.command_lines(), Vec::<String>::new());
@@ -882,7 +843,6 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new().with("brew list --formula -1", Reply::ok("git\nripgrep\n\n"));
         let brew = package_backend(Source::Brew, &fake, &target, None);
-        assert_eq!(brew.source(), Source::Brew);
         assert_eq!(
             brew.missing(&set(&["git", "fd", "me/tap/ripgrep"]))
                 .unwrap(),
@@ -903,7 +863,6 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new().with("brew list --cask -1", Reply::ok("kitty\n"));
         let cask = package_backend(Source::Cask, &fake, &target, None);
-        assert_eq!(cask.source(), Source::Cask);
         assert_eq!(
             cask.missing(&set(&["kitty", "firefox"])).unwrap(),
             names(&["firefox"])
@@ -954,7 +913,6 @@ mod tests {
             ),
         );
         let apt = package_backend(Source::Apt, &fake, &target, None);
-        assert_eq!(apt.source(), Source::Apt);
         assert_eq!(
             apt.installed().unwrap(),
             set(&[
@@ -1030,7 +988,6 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok("bash\n\nkernel\nkernel\n"));
         let dnf = package_backend(Source::Dnf, &fake, &target, None);
-        assert_eq!(dnf.source(), Source::Dnf);
         assert_eq!(dnf.installed().unwrap(), set(&["bash", "kernel"]));
         dnf.install(&names(&["kitty", "htop"])).unwrap();
         assert_eq!(
@@ -1063,7 +1020,6 @@ mod tests {
         let target = live();
         let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok("bash\nzypper\n"));
         let zypper = package_backend(Source::Zypper, &fake, &target, None);
-        assert_eq!(zypper.source(), Source::Zypper);
         assert_eq!(zypper.installed().unwrap(), set(&["bash", "zypper"]));
         zypper.install(&names(&["kitty", "htop"])).unwrap();
         assert_eq!(

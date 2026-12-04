@@ -256,7 +256,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::backend::runner::{FakeRunner, Reply};
+    use crate::backend::testutil::{FakeRunner, Reply};
 
     #[test]
     fn plist_labels() {
