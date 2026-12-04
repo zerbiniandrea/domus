@@ -117,6 +117,8 @@ know how to use domus.
 
 The full docs are at [zerbiniandrea.github.io/domus](https://zerbiniandrea.github.io/domus/),
 and `domus guide` prints them for your installed version.
+[Why domus](https://zerbiniandrea.github.io/domus/why.html) compares it with NixOS, Home
+Manager, chezmoi, Ansible, aconfmgr and decman.
 
 ## License
 

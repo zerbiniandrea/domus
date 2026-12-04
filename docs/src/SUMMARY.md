@@ -16,3 +16,7 @@
 - [Commands](commands.md)
 - [Leftovers](leftovers.md)
 - [Migrating from GNU stow](stow.md)
+
+# Background
+
+- [Why domus](why.md)

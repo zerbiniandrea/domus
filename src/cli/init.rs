@@ -241,6 +241,8 @@ pub const GUIDE: &str = concat!(
     include_str!("../../docs/src/leftovers.md"),
     "\n",
     include_str!("../../docs/src/stow.md"),
+    "\n",
+    include_str!("../../docs/src/why.md"),
 );
 
 #[cfg(test)]

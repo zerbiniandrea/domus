@@ -21,3 +21,6 @@ or newer): `cargo install --git https://github.com/zerbiniandrea/domus --locked`
 
 Start with [How domus works](concepts.md), then [Setting up](setup.md). `domus guide`
 prints the same pages for the installed version.
+
+[Why domus](why.md) tells why it exists, and how it compares with NixOS, Home Manager,
+chezmoi, Ansible, aconfmgr and decman.
