@@ -40,7 +40,7 @@ This example tracks the kitty config of this machine.
 
 The setup is complete when `domus plan` exits with 0. For more modules, read [How domus works](concepts.md), then [Modules](modules.md).
 
-For Claude Code, add a `CLAUDE.md` that contains `@AGENTS.md`. [`domus init`](commands.md#domus-init) explains the questions and the `AGENTS.md` block.
+[`domus init`](commands.md#domus-init) explains the questions and the `AGENTS.md` block.
 
 ## Use the config on another machine
 
