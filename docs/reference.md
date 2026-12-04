@@ -140,9 +140,10 @@ left alone; replace it by hand.
 
 One repo can describe machines of several platforms: `arch`, `debian` (Ubuntu, Mint…),
 `fedora`, `opensuse` and `macos`. domus detects the platform (from `/etc/os-release` on
-Linux) and applies only what belongs to it. For now it only *runs* on Arch: on the others
-it stops with `domus does not support debian yet`, but the config for them is already
-checked on every machine, so a mistake in the macOS part fails on your Arch desktop too.
+Linux) and applies only what belongs to it. It runs on arch, debian, fedora and opensuse;
+on macos it stops with `domus does not support macos yet`, but the config for it is
+already checked on every machine, so a mistake in the macOS part fails on your Arch
+desktop too.
 
 Package sources and unit scopes exist where their tool does: `pacman` and `aur` on arch,
 `apt` on debian, `dnf` on fedora, `zypper` on opensuse, `brew` and `cask` on macos,
@@ -179,6 +180,12 @@ block, not both; a shared script can branch on `$DOMUS_PLATFORM`.
 (`kitty (apt) [debian]`). Two modules may track the same file if they never run on the
 same platform.
 
-Phases run in order: prepare steps → packages (pacman, AUR helper build if needed, AUR,
-flatpak) → files → system steps → units (daemon-reload and restarts for changed unit
+Packages are installed with `sudo apt-get install --no-upgrade`, `sudo dnf install` and
+`sudo zypper install`, prompts left to the tool. Before installing missing apt packages,
+`apply` runs `sudo apt-get update`, so a repository added by a `prepare` step is picked
+up. With `--root`, dnf and zypper install into that root (`dnf --installroot`,
+`zypper --root`); apt packages, like AUR and flatpak ones, are listed as skipped.
+
+Phases run in order: prepare steps → packages (the platform's manager: pacman, apt, dnf
+or zypper; then the AUR helper build if needed, AUR, flatpak) → files → system steps → units (daemon-reload and restarts for changed unit
 files, then enables) → session steps.

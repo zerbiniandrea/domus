@@ -203,9 +203,7 @@ impl Workspace {
             bail!("root {} is not a directory", root.display());
         }
         let platform = crate::platform::detect(&root)?;
-        if platform != Platform::Arch {
-            bail!("domus does not support {platform} yet");
-        }
+        require_supported(platform)?;
         let config_dir = cli.config.clone().unwrap_or_else(|| home.join("dotfiles"));
         let config = crate::config::load(&config_dir, platform)?;
         let order = crate::graph::resolve(&config)?;
@@ -236,6 +234,14 @@ impl Workspace {
             force,
         })
     }
+}
+
+/// Stops on a platform whose backends are not there yet (see DESIGN.md, "Platforms").
+fn require_supported(platform: Platform) -> Result<()> {
+    if !platform.is_supported() {
+        bail!("domus does not support {platform} yet");
+    }
+    Ok(())
 }
 
 fn wayland_display() -> Option<OsString> {
@@ -374,4 +380,25 @@ fn cmd_why(ws: &Workspace, name: &str, opts: RenderOptions) -> Result<Outcome> {
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     print!("{}", why::why(&ws.config, &ws.target, &cwd, name, opts)?);
     Ok(Outcome::Clean)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_macos_stops_after_detection() {
+        for platform in [
+            Platform::Arch,
+            Platform::Debian,
+            Platform::Fedora,
+            Platform::Opensuse,
+        ] {
+            assert!(require_supported(platform).is_ok(), "{platform}");
+        }
+        assert_eq!(
+            require_supported(Platform::Macos).unwrap_err().to_string(),
+            "domus does not support macos yet"
+        );
+    }
 }

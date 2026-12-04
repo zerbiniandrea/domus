@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 use crate::apply::Applied;
 use crate::backend::naming;
 use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
-use crate::model::{Source, Step};
+use crate::model::Step;
 use crate::plan::{
-    FileAction, FilePlan, PackagePlan, Plan, ReloadPlan, StepPlan, Summary, UnitAction,
+    FileAction, FilePlan, PackagePlan, PackageStep, Plan, ReloadPlan, StepPlan, Summary, UnitAction,
 };
 
 /// How to render.
@@ -109,23 +109,19 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
 
     if !plan.packages.is_empty() || plan.aur_bootstrap.is_some() {
         o.header("packages");
-        // In execution order: pacman, the AUR helper build, then the other sources.
-        let (pacman, others): (Vec<_>, Vec<_>) = plan
-            .packages
-            .iter()
-            .partition(|p| p.source == Source::Pacman);
-        for p in pacman {
-            package_item(&mut o, p);
-        }
-        if let Some(b) = &plan.aur_bootstrap {
-            let what = format!("aur: build {} from the AUR", b.helper);
-            match &b.skip {
-                None => o.item("+", Paint::Green, &format!("{what} (not installed)")),
-                Some(reason) => o.item("-", Paint::Dim, &format!("{what} (skipped: {reason})")),
+        for step in plan.package_steps() {
+            match step {
+                PackageStep::Install(p) => package_item(&mut o, p),
+                PackageStep::AurBootstrap(b) => {
+                    let what = format!("aur: build {} from the AUR", b.helper);
+                    match &b.skip {
+                        None => o.item("+", Paint::Green, &format!("{what} (not installed)")),
+                        Some(reason) => {
+                            o.item("-", Paint::Dim, &format!("{what} (skipped: {reason})"));
+                        }
+                    }
+                }
             }
-        }
-        for p in others {
-            package_item(&mut o, p);
         }
     }
 

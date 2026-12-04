@@ -2,9 +2,10 @@
 
 ## What domus is
 
-A CLI that describes one Arch Linux machine as a folder of modules and makes the machine
-match it: packages (pacman, AUR, flatpak), tracked config files (copied, never
-symlinked, synced both ways with a 3-way comparison), systemd units and shell steps.
+A CLI that describes one Linux machine (Arch, Debian, Fedora, openSUSE) as a folder of
+modules and makes the machine match it: packages (pacman, AUR, apt, dnf, zypper,
+flatpak), tracked config files (copied, never symlinked, synced both ways with a 3-way
+comparison), systemd units and shell steps.
 
 - [DESIGN.md](DESIGN.md) is the spec: resolution, the sync table, exact command
   behaviour, error messages. Read the relevant section before changing behaviour.

@@ -51,7 +51,7 @@ pub struct Plan {
     /// Packages phase: one entry per source with missing (or skipped) packages.
     pub packages: Vec<PackagePlan>,
     /// Packages phase: build the AUR helper, after the pacman installs and before the AUR
-    /// ones. Set only when AUR packages are to be installed and the helper is not on
+    /// ones (see [`Plan::package_steps`]). Set only when AUR packages are to be installed and the helper is not on
     /// `PATH` (or, under a non-`/` root, skipped whenever AUR packages are missing).
     pub aur_bootstrap: Option<AurBootstrap>,
     /// Files phase: every tracked file, module order then path order.
@@ -94,6 +94,49 @@ pub struct AurBootstrap {
     pub helper: String,
     /// Why it will not be built for this target, if it won't.
     pub skip: Option<String>,
+}
+
+/// One item of the packages phase, see [`Plan::package_steps`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageStep<'p> {
+    Install(&'p PackagePlan),
+    AurBootstrap(&'p AurBootstrap),
+}
+
+impl PackageStep<'_> {
+    /// Position in the packages phase: the platform's own manager, then the AUR helper
+    /// build, then AUR, then flatpak.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Install(p) => match p.source {
+                Source::Pacman
+                | Source::Apt
+                | Source::Dnf
+                | Source::Zypper
+                | Source::Brew
+                | Source::Cask => 0,
+                Source::Aur => 2,
+                Source::Flatpak => 3,
+            },
+            Self::AurBootstrap(_) => 1,
+        }
+    }
+}
+
+impl Plan {
+    /// The packages phase in execution order (skipped items included): the platform's own
+    /// manager, the AUR helper build, AUR, flatpak. `apply` runs it, `plan` shows it.
+    pub fn package_steps(&self) -> Vec<PackageStep<'_>> {
+        let mut steps: Vec<PackageStep<'_>> = self
+            .packages
+            .iter()
+            .map(PackageStep::Install)
+            .chain(self.aur_bootstrap.iter().map(PackageStep::AurBootstrap))
+            .collect();
+        // Stable: brew stays before cask.
+        steps.sort_by_key(|s| s.rank());
+        steps
+    }
 }
 
 /// One tracked file.
@@ -303,17 +346,21 @@ fn package_skip_reason(source: Source, target: &Target) -> Option<String> {
         return None;
     }
     let what = match source {
-        // No backend yet for the others: their `--root` behaviour comes with it.
-        Source::Pacman
-        | Source::Apt
-        | Source::Dnf
-        | Source::Zypper
-        | Source::Brew
-        | Source::Cask => return None,
+        // Brew and cask have no backend yet: their `--root` behaviour comes with it.
+        Source::Pacman | Source::Dnf | Source::Zypper | Source::Brew | Source::Cask => {
+            return None;
+        }
+        Source::Apt => "apt installs need the live system",
         Source::Aur => "AUR installs need the live system",
         Source::Flatpak => "flatpak is not supported",
     };
     Some(format!("{what} (--root {})", target.root.display()))
+}
+
+/// Whether the installed packages of `source` can be listed for a non-`/` root (pacman and
+/// rpm take `--root`; dpkg and flatpak are not driven inside another root).
+fn queryable_under_root(source: Source) -> bool {
+    !matches!(source, Source::Apt | Source::Flatpak)
 }
 
 /// Builds the plan. Queries installed packages and unit states through `input.runner`
@@ -367,7 +414,7 @@ fn plan_packages(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<Packa
             continue;
         }
         let skip = package_skip_reason(source, input.target);
-        let names = if source == Source::Flatpak && skip.is_some() {
+        let names = if skip.is_some() && !queryable_under_root(source) {
             // Cannot even be queried for this target.
             wanted.into_iter().collect()
         } else {
@@ -896,6 +943,103 @@ mod tests {
                 .iter()
                 .all(|l| !l.contains("flatpak"))
         );
+    }
+
+    #[test]
+    fn apt_skipped_unqueried_and_rpm_queried_under_root() {
+        let root_of = |w: &World| w.root().display().to_string();
+        let mut w = World::new();
+        w.config.platform = crate::model::Platform::Debian;
+        w.module("m").packages.push(PackageSpec {
+            name: "kitty".into(),
+            source: Source::Apt,
+        });
+        let runner = FakeRunner::new();
+        let p = plan_with(&w, &runner, None, false);
+        assert_eq!(
+            p.packages,
+            vec![PackagePlan {
+                source: Source::Apt,
+                names: vec!["kitty".into()],
+                skip: Some(format!(
+                    "apt installs need the live system (--root {})",
+                    root_of(&w)
+                )),
+            }]
+        );
+        assert_eq!(runner.command_lines(), Vec::<String>::new());
+        assert!(!p.summary().has_changes());
+
+        for (platform, source) in [
+            (crate::model::Platform::Fedora, Source::Dnf),
+            (crate::model::Platform::Opensuse, Source::Zypper),
+        ] {
+            let mut w = World::new();
+            w.config.platform = platform;
+            w.module("m").packages.push(PackageSpec {
+                name: "kitty".into(),
+                source,
+            });
+            let root = root_of(&w);
+            let runner = FakeRunner::new();
+            let p = plan_with(&w, &runner, None, false);
+            assert_eq!(
+                p.packages,
+                vec![PackagePlan {
+                    source,
+                    names: vec!["kitty".into()],
+                    skip: None,
+                }]
+            );
+            assert_eq!(
+                runner.command_lines(),
+                [format!(r"rpm --root {root} -qa --qf '%{{NAME}}\n'")]
+            );
+        }
+    }
+
+    #[test]
+    fn package_steps_platform_manager_bootstrap_aur_flatpak() {
+        let install = |source| PackagePlan {
+            source,
+            names: vec!["x".into()],
+            skip: None,
+        };
+        let bootstrap = AurBootstrap {
+            helper: "paru".into(),
+            skip: None,
+        };
+        // Deliberately out of order.
+        let p = Plan {
+            packages: vec![
+                install(Source::Flatpak),
+                install(Source::Aur),
+                install(Source::Brew),
+                install(Source::Cask),
+            ],
+            aur_bootstrap: Some(bootstrap.clone()),
+            ..Plan::default()
+        };
+        let order: Vec<String> = p
+            .package_steps()
+            .into_iter()
+            .map(|s| match s {
+                PackageStep::Install(p) => p.source.to_string(),
+                PackageStep::AurBootstrap(_) => "bootstrap".into(),
+            })
+            .collect();
+        assert_eq!(order, ["brew", "cask", "bootstrap", "aur", "flatpak"]);
+
+        for source in [Source::Pacman, Source::Apt, Source::Dnf, Source::Zypper] {
+            let p = Plan {
+                packages: vec![install(Source::Aur), install(source)],
+                aur_bootstrap: Some(bootstrap.clone()),
+                ..Plan::default()
+            };
+            let steps = p.package_steps();
+            assert_eq!(steps[0], PackageStep::Install(&p.packages[1]), "{source}");
+            assert_eq!(steps[1], PackageStep::AurBootstrap(&bootstrap));
+        }
     }
 
     /// A world with `aur_helper = "paru"` and module `m` listing pacman `base` and AUR

@@ -114,6 +114,27 @@ fn plan_exit_codes_and_output() {
 }
 
 #[test]
+fn plan_on_debian_uses_the_debian_block() {
+    // Ubuntu counts as debian: kitty's top level plus [platform.debian]. Under --root apt
+    // and flatpak are listed as skipped, without running dpkg-query or flatpak.
+    let env = Env::new();
+    env.copy_fixture("platforms");
+    env.write("root/etc/os-release", "ID=ubuntu\nID_LIKE=debian\n");
+    insta::assert_snapshot!(env.stdout(&["plan"], 2), @r"
+    packages
+      - apt: kitty (skipped: apt installs need the live system (--root [TMP]/root))
+      - flatpak: net.kovidgoyal.kitty (skipped: flatpak is not supported (--root [TMP]/root))
+    files
+      + ~/.config/kitty/kitty.conf (kitty): new, mode 644
+    system
+      > kitty: script debian.sh
+
+    other platforms: iterm
+    Plan: write 1 file, run 1 step; 2 skipped.
+    ");
+}
+
+#[test]
 fn plan_does_not_write() {
     let env = Env::standard();
     env.domus(&["plan"]).assert().code(2);

@@ -13,8 +13,10 @@ use crate::backend::{
     run_step, unit_backend,
 };
 use crate::files::{Privileged, Side, State, write_live};
-use crate::model::{Config, Source, Target};
-use crate::plan::{AurBootstrap, FileAction, PackagePlan, Plan, ReloadPlan, StepPlan, UnitAction};
+use crate::model::{Config, Target};
+use crate::plan::{
+    AurBootstrap, FileAction, PackagePlan, PackageStep, Plan, ReloadPlan, StepPlan, UnitAction,
+};
 
 /// What [`execute`] needs besides the plan and the state.
 #[derive(Clone)]
@@ -117,22 +119,15 @@ impl Run<'_, '_> {
         self.steps(&plan.session)
     }
 
-    /// pacman installs, then the AUR helper bootstrap, then AUR and flatpak installs.
+    /// The platform's own manager, then the AUR helper bootstrap, then AUR and flatpak
+    /// installs. Skipped items (non-`/` root) are left out silently: `plan` showed them.
     fn packages(&mut self, plan: &Plan) -> Result<()> {
-        let (pacman, others): (Vec<_>, Vec<_>) = plan
-            .packages
-            .iter()
-            .filter(|p| p.skip.is_none())
-            .partition(|p| p.source == Source::Pacman);
-        for p in pacman {
-            self.install(p)?;
-        }
-        // Skipped like the AUR packages it is for (non-`/` root): nothing to say.
-        if let Some(b) = plan.aur_bootstrap.as_ref().filter(|b| b.skip.is_none()) {
-            self.aur_bootstrap(b)?;
-        }
-        for p in others {
-            self.install(p)?;
+        for step in plan.package_steps() {
+            match step {
+                PackageStep::Install(p) if p.skip.is_none() => self.install(p)?,
+                PackageStep::AurBootstrap(b) if b.skip.is_none() => self.aur_bootstrap(b)?,
+                PackageStep::Install(_) | PackageStep::AurBootstrap(_) => {}
+            }
         }
         Ok(())
     }
@@ -294,7 +289,9 @@ mod tests {
     use super::*;
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{FileContent, read_live};
-    use crate::model::{ModuleName, PackageSpec, Phase, TrackedPath, UnitScope, UnitSpec};
+    use crate::model::{
+        ModuleName, PackageSpec, Phase, Platform, Source, TrackedPath, UnitScope, UnitSpec,
+    };
     use crate::plan::testutil::{NoPrivileged, World, step, track_home, unit_file};
     use crate::plan::{PlanInput, build};
     use std::fs;
@@ -742,6 +739,37 @@ mod tests {
             ]
         );
         assert!(o.state.is_empty());
+    }
+
+    #[test]
+    fn packages_order_platform_manager_then_flatpak() {
+        let mut w = World::new();
+        w.config.platform = Platform::Debian;
+        let m = w.module("m");
+        for (name, source) in [("org.app", Source::Flatpak), ("kitty", Source::Apt)] {
+            m.packages.push(PackageSpec {
+                name: name.into(),
+                source,
+            });
+        }
+        let runner = FakeRunner::new();
+        let o = plan_and_apply_live(&w, &runner);
+        assert_eq!(o.result.unwrap().packages, 2);
+        assert_eq!(
+            interactive_lines(&runner),
+            [
+                "sudo apt-get update",
+                "sudo apt-get install --no-upgrade kitty",
+                "flatpak install --user -y flathub org.app",
+            ]
+        );
+        assert_eq!(
+            o.out.lines().collect::<Vec<_>>(),
+            [
+                "==> installing apt packages: kitty",
+                "==> installing flatpak packages: org.app",
+            ]
+        );
     }
 
     #[test]

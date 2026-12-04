@@ -1,7 +1,7 @@
 # domus — design
 
-A system/dotfiles manager for one machine, today an Arch Linux one. The system is
-described as **modules** (one folder per intent). Files are **copied, not symlinked**, and
+A system/dotfiles manager for one Linux machine (Arch, Debian/Ubuntu, Fedora or
+openSUSE). The system is described as **modules** (one folder per intent). Files are **copied, not symlinked**, and
 synced both ways. Every module has a `description` saying why it exists. One repo may
 describe machines of several platforms (see "Platforms"); a single-machine module needs
 none of that.
@@ -20,8 +20,8 @@ This is the spec: what domus must do, down to error messages. The user guide is
 
 Phases, in order: `prepare → packages → files → system → units → session`. `prepare`
 holds steps that packages depend on (enable a repo, add a flatpak remote). Within
-`packages`: pacman installs → AUR helper bootstrap (when needed) → AUR installs → flatpak
-installs.
+`packages`: the platform's own manager (pacman, apt, dnf, zypper) → AUR helper bootstrap
+(when needed) → AUR installs → flatpak installs.
 
 A **platform** (arch, debian, fedora, opensuse, macos) is detected, never configured. A
 module may be limited to some platforms (`platforms`) and add keys for one platform
@@ -69,9 +69,10 @@ A missing os-release → ``cannot read <root>/etc/os-release to detect the platf
 macOS a non-`/` root is an error (``--root is not supported on macos (got /mnt): leave it
 at /``).
 
-Only arch has package and unit backends so far: on any other detected platform every
-command stops right after detection with ``domus does not support debian yet``. The config
-itself is fully validated for every platform on every machine (see "module.toml").
+domus runs on arch, debian, fedora and opensuse. macos has no package and unit backends
+yet: there every command stops right after detection with ``domus does not support macos
+yet``. The config itself is fully validated for every platform on every machine (see
+"module.toml").
 
 **Where things apply.** Each package source and unit scope exists on some platforms only:
 
@@ -269,14 +270,39 @@ above). Same name declared with different sources → error naming both modules.
 |---------|------------------------------------------|---------|
 | pacman  | `pacman -Qq`                             | `sudo pacman -S --needed <names>` |
 | aur     | `pacman -Qq` (foreign pkgs are in the db) | `<aur_helper> -S --needed <names>` |
+| apt     | `dpkg-query -W --showformat='${db:Status-Abbrev} ${Package}:${Architecture}\n'` | `sudo apt-get update`, then `sudo apt-get install --no-upgrade <names>` |
+| dnf     | `rpm -qa --qf '%{NAME}\n'`               | `sudo dnf install <names>` |
+| zypper  | `rpm -qa --qf '%{NAME}\n'`               | `sudo zypper install <names>` |
 | flatpak | `flatpak list --app --columns=application` | `flatpak install --user -y flathub <ids>` |
 
-`apt`, `dnf`, `zypper`, `brew` and `cask` have no backend yet (see "Platforms
-(planned)"); domus never gets to them, since it stops on platforms other than arch.
+`brew` and `cask` have no backend yet (see "Platforms (planned)"); domus never gets to
+them, since it stops on macos.
 
-Interactive prompts are left to the tools (no `--noconfirm`).
-With a non-`/` root, AUR and flatpak packages cannot be installed: `plan` lists them as
-skipped (flatpak is not even queried) instead of failing.
+**apt.** Only packages with status `ii` (fully installed) count. Each counts both as
+`name` and `name:arch`, so a module may list `libc6` (any architecture) or `libc6:i386`
+(that one). Whenever apt packages are missing, `apply` runs `sudo apt-get update` right
+before installing them, so a repository added by a `prepare` step is known; nothing
+missing, no update. `plan` does not show the update. `--no-upgrade` keeps an install
+from upgrading what is already there.
+
+Interactive prompts are left to the tools (no `--noconfirm`, no `-y`).
+
+**With a non-`/` root** (no sudo: domus is expected to run as root already):
+
+| Source  | Installed list | Install |
+|---------|----------------|---------|
+| pacman  | `pacman --root <root> -Qq` | `pacman --root <root> -S --needed <names>` |
+| dnf     | `rpm --root <root> -qa --qf '%{NAME}\n'` | `dnf --installroot=<root> install <names>` |
+| zypper  | `rpm --root <root> -qa --qf '%{NAME}\n'` | `zypper --root <root> install <names>` |
+
+AUR, apt and flatpak packages cannot be installed there: `plan` lists them as skipped
+(`apt installs need the live system (--root /mnt)`) instead of failing. AUR packages are
+still queried (`pacman --root <root> -Qq`), so only the missing ones are listed; apt and
+flatpak are not queried, so every wanted package is listed.
+
+**Order.** The packages phase installs from the platform's own manager first (pacman,
+apt, dnf, zypper), then builds the AUR helper (when needed), then AUR, then flatpak.
+`plan` lists the items in that order.
 
 **AUR helper bootstrap.** When AUR packages are to be installed (some are missing) and
 `aur_helper` is not an executable in `PATH`, the packages phase first builds it from the
@@ -402,7 +428,7 @@ Global flags:
   stderr; `DOMUS_LOG` (a tracing `EnvFilter` directive) overrides the level.
 
 Every command first checks the root (``cannot access root …``), then detects the platform
-(see "Platforms", stopping on anything but arch for now), then loads the config. `plan`,
+(see "Platforms", stopping on macos for now), then loads the config. `plan`,
 `status`, `apply`, `fetch` and `adopt` work on the current platform only.
 
 Exit codes: `0` success / nothing to do / all in sync; `2` (`plan`, `status` only) there
@@ -513,17 +539,17 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
 
 The config side of platforms is implemented (see "Platforms" under "Config layout"): one
 repo can serve several machines (an Arch desktop, an Ubuntu laptop, a Mac), and every
-platform's blocks are validated everywhere. What is left are the backends, until which
-domus stops on every platform but arch (``domus does not support debian yet``):
+platform's blocks are validated everywhere; arch, debian, fedora and opensuse have their
+backends. What is left is macos, where domus stops until then (``domus does not support
+macos yet``):
 
-- **Package backends** for `apt`, `dnf`, `zypper`, `brew` and `cask`. The packages phase
-  order becomes: the platform's own manager (pacman, apt, dnf, zypper, brew/cask) → AUR
-  helper bootstrap → AUR → flatpak (already the order of `Source`). Each new backend's
-  commands and its `--root` behaviour are specified in "Packages" when it is added.
+- **Package backends** for `brew` and `cask`, the platform's own managers in the
+  packages phase order (brew, then cask). Their commands and `--root` behaviour are
+  specified in "Packages" when they are added.
 - **launchd units** for `units.daemon` / `units.agent` (enable, reload, restart) and the
   macOS side of tracked files (`units/agent/`, `units/daemon/` are already mapped to
   `~/Library/LaunchAgents/` and `/Library/LaunchDaemons/`).
-- Lifting the `does not support … yet` stop per platform as its backends land.
+- Lifting the `does not support macos yet` stop when they land.
 
 Deliberately left out, for simplicity: a `native` source mapping to the platform's
 manager, per-platform path remapping (`~/Library/...` vs `~/.config/...`: track both, or

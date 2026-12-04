@@ -19,9 +19,10 @@ Users:
   `fs.base = "../fixtures/<name>"`. trycmd copies modes as checked out.
 
 Every target root has `root/etc/os-release` with `ID=arch`: domus detects the platform
-from it before anything else, and stops when it is missing or not arch. `Env::new()` in
+from it before anything else, and stops when it is missing or unsupported. `Env::new()` in
 `tests/cli.rs` and `tests/adopt.rs` writes it too, and so must each `tests/cmd/<case>.in/`
-with a root (the `platform-*` cases change or omit it on purpose).
+with a root (the `platform-*` cases change or omit it on purpose, and
+`plan_on_debian_uses_the_debian_block` in `tests/cli.rs` switches it to Ubuntu).
 
 Fixtures:
 

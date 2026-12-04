@@ -1,5 +1,5 @@
-//! Package backends: pacman, AUR (through the configured helper) and flatpak, the
-//! desired-set computation, and bootstrapping the AUR helper.
+//! Package backends: pacman, AUR (through the configured helper), apt, dnf, zypper and
+//! flatpak, the desired-set computation, and bootstrapping the AUR helper.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -79,14 +79,15 @@ pub fn package_backend<'a>(
         Source::Pacman => Box::new(Pacman::new(runner, target)),
         Source::Aur => Box::new(Aur::new(runner, target, aur_helper)),
         Source::Flatpak => Box::new(Flatpak::new(runner, target)),
-        source @ (Source::Apt | Source::Dnf | Source::Zypper | Source::Brew | Source::Cask) => {
-            Box::new(NoBackend(source))
-        }
+        Source::Apt => Box::new(Apt::new(runner, target)),
+        Source::Dnf => Box::new(Dnf::new(runner, target)),
+        Source::Zypper => Box::new(Zypper::new(runner, target)),
+        source @ (Source::Brew | Source::Cask) => Box::new(NoBackend(source)),
     }
 }
 
 /// A source domus validates in module.toml but cannot query or install yet. Not reached
-/// in practice: domus stops on platforms other than arch before planning.
+/// in practice: domus stops on the platforms of these sources before planning.
 struct NoBackend(Source);
 
 impl PackageBackend for NoBackend {
@@ -287,6 +288,150 @@ impl PackageBackend for Flatpak<'_> {
     }
 }
 
+/// Debian and Ubuntu repositories via `apt-get`, on the live system only.
+///
+/// `dpkg-query -W --showformat='${db:Status-Abbrev} ${Package}:${Architecture}\n'` (fully
+/// installed packages: status `ii`) / `sudo apt-get update`, then
+/// `sudo apt-get install --no-upgrade <names>`. Not supported with a non-`/` root.
+#[derive(Clone, Copy)]
+pub struct Apt<'a> {
+    runner: &'a dyn CommandRunner,
+    target: &'a Target,
+}
+
+impl<'a> Apt<'a> {
+    /// An apt backend operating on `target`.
+    pub fn new(runner: &'a dyn CommandRunner, target: &'a Target) -> Self {
+        Self { runner, target }
+    }
+
+    fn require_live(&self) -> Result<(), BackendError> {
+        if self.target.is_live_system() {
+            Ok(())
+        } else {
+            Err(BackendError::UnsupportedRoot {
+                message: "apt installs need the live system",
+                root: self.target.root.clone(),
+            })
+        }
+    }
+}
+
+impl PackageBackend for Apt<'_> {
+    fn source(&self) -> Source {
+        Source::Apt
+    }
+
+    fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
+        self.require_live()?;
+        let cmd = Cmd::new("dpkg-query").args([
+            "-W",
+            r"--showformat=${db:Status-Abbrev} ${Package}:${Architecture}\n",
+        ]);
+        let output = checked_output(self.runner, &cmd)?;
+        Ok(parse_dpkg_query(&output.stdout))
+    }
+
+    fn install(&self, names: &[String]) -> Result<(), BackendError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        self.require_live()?;
+        // A repository added by a `prepare` step is unknown to apt until its index is
+        // fetched. Updating before every install that has work keeps the rule simple.
+        let update = Cmd::new("sudo").args(["apt-get", "update"]);
+        checked_interactive(self.runner, &update)?;
+        let cmd = Cmd::new("sudo")
+            .args(["apt-get", "install", "--no-upgrade"])
+            .args(names);
+        checked_interactive(self.runner, &cmd)
+    }
+}
+
+/// Fedora repositories via `dnf`.
+///
+/// Live system: `rpm -qa --qf '%{NAME}\n'` / `sudo dnf install <names>`.
+/// Other root: `rpm --root <root> -qa --qf '%{NAME}\n'` /
+/// `dnf --installroot=<root> install <names>` (no sudo, as for pacman).
+#[derive(Clone, Copy)]
+pub struct Dnf<'a> {
+    runner: &'a dyn CommandRunner,
+    target: &'a Target,
+}
+
+impl<'a> Dnf<'a> {
+    /// A dnf backend operating on `target`.
+    pub fn new(runner: &'a dyn CommandRunner, target: &'a Target) -> Self {
+        Self { runner, target }
+    }
+}
+
+impl PackageBackend for Dnf<'_> {
+    fn source(&self) -> Source {
+        Source::Dnf
+    }
+
+    fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
+        rpm_installed(self.runner, self.target)
+    }
+
+    fn install(&self, names: &[String]) -> Result<(), BackendError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let cmd = if self.target.is_live_system() {
+            Cmd::new("sudo").arg("dnf")
+        } else {
+            let mut installroot = OsString::from("--installroot=");
+            installroot.push(&self.target.root);
+            Cmd::new("dnf").arg(installroot)
+        };
+        let cmd = cmd.arg("install").args(names);
+        checked_interactive(self.runner, &cmd)
+    }
+}
+
+/// openSUSE repositories via `zypper`.
+///
+/// Live system: `rpm -qa --qf '%{NAME}\n'` / `sudo zypper install <names>`.
+/// Other root: `rpm --root <root> -qa --qf '%{NAME}\n'` /
+/// `zypper --root <root> install <names>` (no sudo, as for pacman).
+#[derive(Clone, Copy)]
+pub struct Zypper<'a> {
+    runner: &'a dyn CommandRunner,
+    target: &'a Target,
+}
+
+impl<'a> Zypper<'a> {
+    /// A zypper backend operating on `target`.
+    pub fn new(runner: &'a dyn CommandRunner, target: &'a Target) -> Self {
+        Self { runner, target }
+    }
+}
+
+impl PackageBackend for Zypper<'_> {
+    fn source(&self) -> Source {
+        Source::Zypper
+    }
+
+    fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
+        rpm_installed(self.runner, self.target)
+    }
+
+    fn install(&self, names: &[String]) -> Result<(), BackendError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let cmd = if self.target.is_live_system() {
+            Cmd::new("sudo").arg("zypper")
+        } else {
+            Cmd::new("zypper").args(root_args(self.target))
+        };
+        let cmd = cmd.arg("install").args(names);
+        checked_interactive(self.runner, &cmd)
+    }
+}
+
 /// `--root <root>` for a non-live target, nothing otherwise.
 fn root_args(target: &Target) -> Vec<OsString> {
     if target.is_live_system() {
@@ -303,6 +448,38 @@ fn pacman_installed(
     let cmd = Cmd::new("pacman").args(root_args(target)).arg("-Qq");
     let output = checked_output(runner, &cmd)?;
     Ok(parse_lines(&output.stdout))
+}
+
+/// Installed rpm package names, for dnf and zypper (both keep their packages in the rpm
+/// database).
+fn rpm_installed(
+    runner: &dyn CommandRunner,
+    target: &Target,
+) -> Result<BTreeSet<String>, BackendError> {
+    let cmd = Cmd::new("rpm")
+        .args(root_args(target))
+        .args(["-qa", "--qf", r"%{NAME}\n"]);
+    let output = checked_output(runner, &cmd)?;
+    Ok(parse_lines(&output.stdout))
+}
+
+/// `<status> <name>:<arch>` lines from `dpkg-query`: the fully installed packages (status
+/// `ii`), each both as `name` and as `name:arch`, so a module may list `libc6` or, for one
+/// architecture, `libc6:i386`.
+fn parse_dpkg_query(stdout: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for line in stdout.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some("ii"), Some(qualified), None) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if let Some((name, _arch)) = qualified.split_once(':') {
+            names.insert(name.to_owned());
+        }
+        names.insert(qualified.to_owned());
+    }
+    names
 }
 
 /// One name per line; blank lines and surrounding whitespace ignored.
@@ -621,7 +798,14 @@ mod tests {
     fn empty_install_runs_nothing() {
         let target = live();
         let fake = FakeRunner::new();
-        for source in [Source::Pacman, Source::Aur, Source::Flatpak] {
+        for source in [
+            Source::Pacman,
+            Source::Apt,
+            Source::Dnf,
+            Source::Zypper,
+            Source::Aur,
+            Source::Flatpak,
+        ] {
             let backend = package_backend(source, &fake, &target, Some("paru"));
             assert_eq!(backend.source(), source);
             backend.install(&[]).unwrap();
@@ -629,19 +813,161 @@ mod tests {
         assert_eq!(fake.command_lines(), Vec::<String>::new());
     }
 
+    const DPKG_QUERY: &str =
+        r"dpkg-query -W '--showformat=${db:Status-Abbrev} ${Package}:${Architecture}\n'";
+
+    #[test]
+    fn apt_live_commands_and_status_parsing() {
+        let target = live();
+        let fake = FakeRunner::new().with(
+            DPKG_QUERY,
+            Reply::ok(
+                "ii  bash:amd64\n\
+                 rc  oldpkg:amd64\n\
+                 iU  halfdone:amd64\n\
+                 iiR broken:amd64\n\
+                 ii  libc6:amd64\n\
+                 ii  libc6:i386\n\
+                 ii  tzdata:all\n\
+                 \n",
+            ),
+        );
+        let apt = package_backend(Source::Apt, &fake, &target, None);
+        assert_eq!(apt.source(), Source::Apt);
+        assert_eq!(
+            apt.installed().unwrap(),
+            set(&[
+                "bash",
+                "bash:amd64",
+                "libc6",
+                "libc6:amd64",
+                "libc6:i386",
+                "tzdata",
+                "tzdata:all",
+            ])
+        );
+        assert_eq!(
+            apt.missing(&set(&["bash", "libc6:i386", "oldpkg", "zlib1g:i386"]))
+                .unwrap(),
+            names(&["oldpkg", "zlib1g:i386"])
+        );
+        apt.install(&names(&["kitty", "htop"])).unwrap();
+        assert_eq!(
+            fake.command_lines()[2..],
+            [
+                "sudo apt-get update",
+                "sudo apt-get install --no-upgrade kitty htop"
+            ]
+        );
+        let calls = fake.invocations();
+        assert!(!calls[0].interactive);
+        assert!(calls[2].interactive && calls[3].interactive);
+    }
+
+    #[test]
+    fn apt_failed_update_stops_before_install() {
+        let target = live();
+        let fake = FakeRunner::new().with("sudo apt-get update", Reply::exit(100, "", ""));
+        let apt = Apt::new(&fake, &target);
+        assert_eq!(
+            apt.install(&names(&["kitty"])).unwrap_err().to_string(),
+            "`sudo apt-get update` failed (exit code 100)"
+        );
+        assert_eq!(fake.command_lines(), ["sudo apt-get update"]);
+    }
+
+    #[test]
+    fn apt_root_unsupported() {
+        let target = chroot();
+        let fake = FakeRunner::new();
+        let apt = Apt::new(&fake, &target);
+        assert_eq!(
+            apt.installed().unwrap_err().to_string(),
+            "apt installs need the live system (target root: /mnt)"
+        );
+        assert!(apt.install(&names(&["x"])).is_err());
+        assert_eq!(fake.command_lines(), Vec::<String>::new());
+    }
+
+    const RPM_QUERY: &str = r"rpm -qa --qf '%{NAME}\n'";
+
+    #[test]
+    fn dnf_live_commands() {
+        let target = live();
+        let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok("bash\n\nkernel\nkernel\n"));
+        let dnf = package_backend(Source::Dnf, &fake, &target, None);
+        assert_eq!(dnf.source(), Source::Dnf);
+        assert_eq!(dnf.installed().unwrap(), set(&["bash", "kernel"]));
+        dnf.install(&names(&["kitty", "htop"])).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            [RPM_QUERY, "sudo dnf install kitty htop"]
+        );
+        let calls = fake.invocations();
+        assert!(!calls[0].interactive);
+        assert!(calls[1].interactive);
+    }
+
+    #[test]
+    fn dnf_root_commands() {
+        let target = chroot();
+        let fake = FakeRunner::new();
+        let dnf = Dnf::new(&fake, &target);
+        dnf.installed().unwrap();
+        dnf.install(&names(&["kitty"])).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            [
+                r"rpm --root /mnt -qa --qf '%{NAME}\n'",
+                "dnf --installroot=/mnt install kitty"
+            ]
+        );
+    }
+
+    #[test]
+    fn zypper_live_commands() {
+        let target = live();
+        let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok("bash\nzypper\n"));
+        let zypper = package_backend(Source::Zypper, &fake, &target, None);
+        assert_eq!(zypper.source(), Source::Zypper);
+        assert_eq!(zypper.installed().unwrap(), set(&["bash", "zypper"]));
+        zypper.install(&names(&["kitty", "htop"])).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            [RPM_QUERY, "sudo zypper install kitty htop"]
+        );
+        assert!(fake.invocations()[1].interactive);
+    }
+
+    #[test]
+    fn zypper_root_commands() {
+        let target = chroot();
+        let fake = FakeRunner::new();
+        let zypper = Zypper::new(&fake, &target);
+        zypper.installed().unwrap();
+        zypper.install(&names(&["kitty"])).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            [
+                r"rpm --root /mnt -qa --qf '%{NAME}\n'",
+                "zypper --root /mnt install kitty"
+            ]
+        );
+    }
+
     #[test]
     fn sources_without_a_backend_fail_clearly() {
         let target = live();
         let fake = FakeRunner::new();
-        let apt = package_backend(Source::Apt, &fake, &target, None);
-        assert_eq!(apt.source(), Source::Apt);
+        let brew = package_backend(Source::Brew, &fake, &target, None);
+        assert_eq!(brew.source(), Source::Brew);
         assert_eq!(
-            apt.missing(&set(&["git"])).unwrap_err().to_string(),
-            "domus has no apt backend yet"
+            brew.missing(&set(&["git"])).unwrap_err().to_string(),
+            "domus has no brew backend yet"
         );
         assert_eq!(
-            apt.install(&names(&["git"])).unwrap_err().to_string(),
-            "domus has no apt backend yet"
+            brew.install(&names(&["git"])).unwrap_err().to_string(),
+            "domus has no brew backend yet"
         );
         assert_eq!(fake.command_lines(), Vec::<String>::new());
     }

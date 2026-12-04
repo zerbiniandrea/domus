@@ -12,8 +12,8 @@ mod units;
 
 pub use error::BackendError;
 pub use packages::{
-    AUR_BUILD_DEPS, Aur, Flatpak, PackageBackend, Pacman, bootstrap_aur_helper, desired_packages,
-    package_backend,
+    AUR_BUILD_DEPS, Apt, Aur, Dnf, Flatpak, PackageBackend, Pacman, Zypper, bootstrap_aur_helper,
+    desired_packages, package_backend,
 };
 pub use runner::{
     Cmd, CmdOutput, CmdStatus, CommandRunner, FakeRunner, Invocation, ProcessRunner, Reply,
