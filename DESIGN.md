@@ -616,12 +616,3 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
 
   A module and a package may share a name (`kitty`): both sections are shown. Nothing
   matched → error, exit 1; otherwise exit 0. Colors as for the other commands.
-
-## Not done yet
-Undoing a module: removing its files (only listed, see "Leftovers"), packages or units
-(not recorded at all), or reverting its steps. Generated meta-packages, line edits, secrets, handlers, packaging/releases.
-
-Left out of platforms on purpose, for simplicity: a `native` source mapping to the platform's
-manager, per-platform path remapping (`~/Library/...` vs `~/.config/...`: track both, or
-split the module), distro-specific blocks (`[platform.ubuntu]`), conditions on the init
-system, and a repo-level list of platforms.
