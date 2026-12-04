@@ -3,7 +3,7 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{PackageSpec, Phase, Step, UnitFile, UnitScope, UnitSpec};
+use crate::model::{PackageSpec, Step, UnitFile, UnitScope, UnitSpec};
 
 /// A temp config dir; `files` are `(relative path, contents)`.
 fn tree(files: &[(&str, &str)]) -> TempDir {
@@ -23,7 +23,7 @@ fn single(module_toml: &str) -> TempDir {
 
 /// Load expecting an error; render it with the temp dir replaced by `[CONFIG]`.
 fn load_err(tmp: &TempDir) -> String {
-    let err = load(tmp.path()).unwrap_err();
+    let err = load(tmp.path(), Platform::Arch).unwrap_err();
     let root = tmp.path().canonicalize().unwrap();
     err.to_string()
         .replace(&*root.to_string_lossy(), "[CONFIG]")
@@ -34,6 +34,7 @@ fn happy_path_full_module() {
     let tmp = tree(&[
         ("domus.toml", "aur_helper = \"paru\"\n"),
         ("modules/desktop/module.toml", r#"description = "Group""#),
+        ("modules/hyprland/module.toml", r#"description = "WM""#),
         (
             "modules/sddm/module.toml",
             "description = \"Login\"\ndisabled = true\n",
@@ -65,7 +66,7 @@ session = { script = "scripts/session.sh" }
         ),
         ("modules/wm/noctalia/scripts/session.sh", "echo hi"),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let root = tmp.path().canonicalize().unwrap();
     assert_eq!(config.dir, root);
     assert!(config.modules[&ModuleName("sddm".into())].disabled);
@@ -76,7 +77,7 @@ session = { script = "scripts/session.sh" }
         config.disabled().collect::<Vec<_>>(),
         [&ModuleName("sddm".into())]
     );
-    assert_eq!(config.modules.len(), 3);
+    assert_eq!(config.modules.len(), 4);
 
     let desktop = &config.modules[&ModuleName("desktop".into())];
     assert_eq!(desktop.description, "Group");
@@ -139,7 +140,7 @@ session = { script = "scripts/session.sh" }
 #[test]
 fn missing_modules_dir_means_no_modules() {
     let tmp = tree(&[("domus.toml", "")]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     assert_eq!(config.profile, Profile::default());
     assert_eq!(config.modules.len(), 0);
 }
@@ -148,7 +149,7 @@ fn missing_modules_dir_means_no_modules() {
 fn relative_config_dir_is_made_absolute() {
     let tmp = single(r#"description = "x""#);
     let nested = tmp.path().join("modules/..");
-    let config = load(&nested).unwrap();
+    let config = load(&nested, Platform::Arch).unwrap();
     assert!(config.dir.is_absolute());
     assert!(!config.dir.ends_with(".."));
 }
@@ -156,7 +157,7 @@ fn relative_config_dir_is_made_absolute() {
 #[test]
 fn missing_config_dir() {
     let tmp = tree(&[]);
-    let err = load(&tmp.path().join("nope")).unwrap_err();
+    let err = load(&tmp.path().join("nope"), Platform::Arch).unwrap_err();
     assert!(matches!(err, ConfigError::ConfigDir { .. }), "{err}");
 }
 
@@ -187,7 +188,7 @@ fn profile_aur_helper() {
             "description = \"x\"\n[packages]\naur = [\"p\"]\n",
         ),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     assert_eq!(config.profile.aur_helper.as_deref(), Some("yay"));
 }
 
@@ -236,7 +237,7 @@ fn aur_helper_unset_without_aur_packages_is_fine() {
             "description = \"x\"\n[packages]\npacman = [\"q\"]\n",
         ),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     assert_eq!(config.profile.aur_helper, None);
 }
 
@@ -293,7 +294,7 @@ fn module_disabled_flag() {
             "description = \"z\"\ndisabled = false\n",
         ),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     assert!(config.modules[&ModuleName("niri".into())].disabled);
     assert!(!config.modules[&ModuleName("kitty".into())].disabled);
     assert!(!config.modules[&ModuleName("a".into())].disabled);
@@ -325,7 +326,7 @@ fn requires_a_disabled_module() {
             "description = \"y\"\ndisabled = true\n",
         ),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let err = crate::graph::resolve(&config).unwrap_err();
     insta::assert_snapshot!(err, @"module `hyprland` requires `kitty`, which is disabled (modules/apps/kitty/module.toml)");
 }
@@ -413,7 +414,7 @@ fn unknown_package_source() {
       |
     4 | snap = ["b"]
       | ^^^^
-    unknown field `snap`, expected one of `pacman`, `aur`, `flatpak`
+    unknown field `snap`, expected one of `pacman`, `apt`, `dnf`, `zypper`, `brew`, `cask`, `aur`, `flatpak`
     "#);
 }
 
@@ -457,7 +458,7 @@ fn same_package_same_source_in_several_modules_is_fine() {
             "description = \"y\"\n[packages]\naur = [\"p\"]\n",
         ),
     ]);
-    load(tmp.path()).unwrap();
+    load(tmp.path(), Platform::Arch).unwrap();
 }
 
 #[test]
@@ -653,7 +654,7 @@ fn deep_grouping_folders_are_fine() {
         ("modules/a/other/module.toml", r#"description = "y""#),
         ("modules/a/b/notes.txt", "not a module"),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
     assert_eq!(names, ["leaf", "other"]);
 }
@@ -667,7 +668,7 @@ fn module_files_payload_is_not_scanned() {
         ("modules/m/files/home/module.toml", "not = [valid"),
         ("modules/m/files/home/sub/module.toml", ""),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
     assert_eq!(names, ["m"]);
 }
@@ -680,7 +681,7 @@ fn files_folder_outside_a_module_is_scanned() {
         ("modules/files/kitty/module.toml", r#"description = "x""#),
         ("modules/m/other/files/module.toml", r#"description = "y""#),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
     assert_eq!(names, ["files", "kitty"]);
 }
@@ -692,7 +693,7 @@ fn other_subfolders_of_a_module_are_still_checked_for_nesting() {
         ("modules/m/module.toml", r#"description = "x""#),
         ("modules/m/scripts/module.toml", r#"description = "y""#),
     ]);
-    let err = load(tmp.path()).unwrap_err();
+    let err = load(tmp.path(), Platform::Arch).unwrap_err();
     assert!(matches!(err, ConfigError::NestedModule { .. }), "{err}");
 }
 
@@ -705,7 +706,7 @@ fn hidden_directories_are_skipped() {
         ("modules/.trash/x/module.toml", r#"description = "y""#),
         ("modules/g/.cache/m/module.toml", r#"description = "dup""#),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let names: Vec<_> = config.modules.keys().map(|n| n.0.as_str()).collect();
     assert_eq!(names, ["m"]);
 }
@@ -716,7 +717,7 @@ fn hidden_config_dir_itself_is_allowed() {
         (".dotfiles/domus.toml", ""),
         (".dotfiles/modules/m/module.toml", r#"description = "x""#),
     ]);
-    let config = load(&tmp.path().join(".dotfiles")).unwrap();
+    let config = load(&tmp.path().join(".dotfiles"), Platform::Arch).unwrap();
     assert_eq!(config.modules.len(), 1);
 }
 
@@ -746,7 +747,7 @@ fn after_existing_but_disabled_module_is_fine() {
             "description = \"y\"\ndisabled = true\n",
         ),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let order = crate::graph::resolve(&config).unwrap();
     assert_eq!(order, [ModuleName("a".into())]);
 }
@@ -773,7 +774,7 @@ fn loaded_config_resolves() {
             "description = \"t\"\nafter = [\"desktop\"]",
         ),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let err = crate::graph::resolve(&config).unwrap_err();
     assert_eq!(
         err.to_string(),
@@ -802,7 +803,7 @@ fn unit_files_are_read_from_the_units_folder() {
         // Payload, never scanned for modules.
         ("modules/backup/units/user/module.toml", "not = [valid"),
     ]);
-    let config = load(tmp.path()).unwrap();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
     let m = &config.modules[&ModuleName("backup".into())];
     let shown: Vec<String> = m.unit_files.iter().map(UnitFile::shown).collect();
     assert_eq!(
@@ -851,7 +852,7 @@ fn units_folder_layout_errors() {
         ("modules/m/module.toml", "description = \"x\""),
         ("modules/m/units/foo.service", "[Service]"),
     ]);
-    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/units/foo.service: only `user/` and `system/` folders are allowed in units/");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/units/foo.service: only `system/`, `user/`, `daemon/` and `agent/` folders are allowed in units/");
 
     let tmp = tree(&[
         ("domus.toml", ""),
@@ -909,7 +910,7 @@ fn two_modules_tracking_the_same_path() {
         "description = \"x\"\ndisabled = true\n[files]\ntrack = [\"~/.config/x\"]\n",
     )
     .unwrap();
-    load(tmp.path()).unwrap();
+    load(tmp.path(), Platform::Arch).unwrap();
 }
 
 #[test]
@@ -949,5 +950,383 @@ fn path_generated_by_the_outer_module_may_be_tracked_by_another() {
             "description = \"x\"\n[files]\ntrack = [\"~/.config/hypr/noctalia.lua\", \"~/.config/hyprx\"]\n",
         ),
     ]);
-    load(tmp.path()).unwrap();
+    load(tmp.path(), Platform::Arch).unwrap();
+}
+
+// --- Platforms -------------------------------------------------------------------------
+
+fn module_of<'c>(config: &'c Config, name: &str) -> &'c Module {
+    &config.modules[&ModuleName(name.into())]
+}
+
+const KITTY: &str = r#"
+description = "Terminal"
+platforms = ["arch", "debian", "macos"]
+requires = ["base"]
+
+[packages]
+pacman = ["kitty"]
+cask = ["kitty"]
+flatpak = ["org.shared.App"]
+
+[files]
+track = ["~/.config/kitty"]
+
+[units]
+user = ["kitty.service"]
+agent = ["net.kitty.plist"]
+
+[steps]
+prepare = "echo top"
+
+[platform.debian]
+requires = ["deb"]
+packages.apt = ["kitty"]
+files.track = ["~/.config/kitty-debian"]
+steps.system = "echo debian"
+
+[platform.macos]
+files.generated = ["~/Library/kitty.log"]
+units.agent = ["net.kitty.extra.plist"]
+"#;
+
+fn kitty_tree() -> TempDir {
+    tree(&[
+        ("domus.toml", ""),
+        ("modules/kitty/module.toml", KITTY),
+        ("modules/base/module.toml", "description = \"x\""),
+        (
+            "modules/deb/module.toml",
+            "description = \"x\"\nplatforms = [\"debian\"]\n",
+        ),
+        ("modules/kitty/units/user/kitty.service", ""),
+        ("modules/kitty/units/agent/net.kitty.plist", ""),
+    ])
+}
+
+#[test]
+fn effective_module_is_top_level_plus_the_platform_block() {
+    let tmp = kitty_tree();
+    let pkg = |name: &str, source| PackageSpec {
+        name: name.into(),
+        source,
+    };
+
+    let arch = load(tmp.path(), Platform::Arch).unwrap();
+    assert_eq!(arch.platform, Platform::Arch);
+    let m = module_of(&arch, "kitty");
+    assert_eq!(
+        m.platforms,
+        Some(vec![Platform::Arch, Platform::Debian, Platform::Macos])
+    );
+    assert_eq!(m.requires, [ModuleName("base".into())]);
+    assert_eq!(
+        m.packages,
+        [
+            pkg("kitty", Source::Pacman),
+            pkg("org.shared.App", Source::Flatpak)
+        ]
+    );
+    assert_eq!(m.track, [TrackedPath::Home(".config/kitty".into())]);
+    assert_eq!(
+        m.units,
+        [UnitSpec {
+            name: "kitty.service".into(),
+            scope: UnitScope::User,
+        }]
+    );
+    // agent/ is validated but only tracked where launchd exists.
+    let shown: Vec<String> = m.unit_files.iter().map(UnitFile::shown).collect();
+    assert_eq!(shown, ["units/user/kitty.service"]);
+    assert_eq!(
+        m.steps.keys().copied().collect::<Vec<_>>(),
+        [Phase::Prepare]
+    );
+    // Everything declared is kept, for `why`.
+    assert_eq!(m.declared.top.packages.len(), 3);
+    assert_eq!(m.declared.unit_files.len(), 2);
+    assert_eq!(
+        m.declared.blocks.keys().copied().collect::<Vec<_>>(),
+        [Platform::Debian, Platform::Macos]
+    );
+
+    let debian = load(tmp.path(), Platform::Debian).unwrap();
+    let m = module_of(&debian, "kitty");
+    assert_eq!(
+        m.requires,
+        [ModuleName("base".into()), ModuleName("deb".into())]
+    );
+    assert_eq!(
+        m.packages,
+        [
+            pkg("org.shared.App", Source::Flatpak),
+            pkg("kitty", Source::Apt)
+        ]
+    );
+    assert_eq!(
+        m.track,
+        [
+            TrackedPath::Home(".config/kitty".into()),
+            TrackedPath::Home(".config/kitty-debian".into())
+        ]
+    );
+    assert_eq!(
+        m.steps,
+        BTreeMap::from([
+            (Phase::Prepare, Step::Inline("echo top".into())),
+            (Phase::System, Step::Inline("echo debian".into())),
+        ])
+    );
+
+    let macos = load(tmp.path(), Platform::Macos).unwrap();
+    let m = module_of(&macos, "kitty");
+    assert_eq!(m.packages, [pkg("kitty", Source::Cask)]);
+    assert_eq!(m.generated, [TrackedPath::Home("Library/kitty.log".into())]);
+    let units: Vec<&str> = m.units.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(units, ["net.kitty.plist", "net.kitty.extra.plist"]);
+    let shown: Vec<String> = m.unit_files.iter().map(UnitFile::shown).collect();
+    assert_eq!(shown, ["units/agent/net.kitty.plist"]);
+    assert_eq!(
+        m.unit_files[0].tracked(),
+        TrackedPath::Home("Library/LaunchAgents/net.kitty.plist".into())
+    );
+}
+
+#[test]
+fn modules_of_other_platforms_are_skipped() {
+    let tmp = kitty_tree();
+    let config = load(tmp.path(), Platform::Arch).unwrap();
+    assert!(config.is_applied(&ModuleName("kitty".into())));
+    assert!(!config.is_applied(&ModuleName("deb".into())));
+    assert_eq!(
+        config.other_platforms().collect::<Vec<_>>(),
+        [&ModuleName("deb".into())]
+    );
+    let order = crate::graph::resolve(&config).unwrap();
+    assert_eq!(
+        order,
+        [ModuleName("base".into()), ModuleName("kitty".into())]
+    );
+
+    let config = load(tmp.path(), Platform::Debian).unwrap();
+    let order = crate::graph::resolve(&config).unwrap();
+    assert_eq!(
+        order,
+        [
+            ModuleName("base".into()),
+            ModuleName("deb".into()),
+            ModuleName("kitty".into())
+        ]
+    );
+}
+
+#[test]
+fn platforms_list_errors() {
+    let tmp = single("description = \"x\"\nplatforms = []\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `platforms`: must not be empty: remove it to run the module everywhere");
+    let tmp = single("description = \"x\"\nplatforms = [\"arch\", \"macos\", \"arch\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `platforms[2]`: duplicate platform `arch`");
+    let tmp = single("description = \"x\"\nplatforms = [\"ubuntu\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"
+    invalid [CONFIG]/modules/m/module.toml: TOML parse error at line 2, column 14
+      |
+    2 | platforms = ["ubuntu"]
+      |              ^^^^^^^^
+    unknown variant `ubuntu`, expected one of `arch`, `debian`, `fedora`, `opensuse`, `macos`
+    "#);
+}
+
+#[test]
+fn platform_block_errors() {
+    let tmp = single("description = \"x\"\n[platform.ubuntu]\npackages.apt = [\"a\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"
+    invalid [CONFIG]/modules/m/module.toml: TOML parse error at line 2, column 11
+      |
+    2 | [platform.ubuntu]
+      |           ^^^^^^
+    unknown field `ubuntu`, expected one of `arch`, `debian`, `fedora`, `opensuse`, `macos`
+    "#);
+    let tmp = single("description = \"x\"\n[platform.debian]\ndescription = \"y\"\n");
+    let err = load_err(&tmp);
+    assert!(err.contains("unknown field `description`"), "{err}");
+
+    let tmp = single("description = \"x\"\n[platform.macos]\nunits.user = [\"a.service\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `platform.macos.units.user`: macos has no user units (scopes there: daemon, agent)");
+    let tmp = single("description = \"x\"\n[platform.arch]\npackages.cask = [\"a\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `platform.arch.packages.cask`: arch has no cask (sources there: pacman, aur, flatpak)");
+
+    let tmp =
+        single("description = \"x\"\nplatforms = [\"macos\"]\n[units]\nsystem = [\"a.service\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `units.system`: system units are on arch, debian, fedora, opensuse only, none of platforms = ["macos"]: they would never apply"#);
+}
+
+#[test]
+fn every_platform_is_validated() {
+    // A mistake in a block of another platform fails on arch too.
+    let tmp = single("description = \"x\"\n[platform.fedora]\nfiles.track = [\"relative\"]\n");
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `platform.fedora.files.track[0]`: path "relative" must start with `~/` or `/`"#);
+    let tmp = single(
+        "description = \"x\"\n[packages]\nflatpak = [\"a\"]\n[platform.opensuse]\npackages.flatpak = [\"a\"]\n",
+    );
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `platform.opensuse.packages.flatpak[0]`: package "a" is also listed in `packages.flatpak`"#);
+    let tmp = single(
+        "description = \"x\"\n[packages]\nflatpak = [\"a\"]\n[platform.debian]\npackages.apt = [\"a\"]\n",
+    );
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/modules/m/module.toml: `platform.debian.packages.apt[0]`: package "a" is also listed in `packages.flatpak`"#);
+    // The same name under the native managers of two platforms is the intended pattern.
+    let tmp = single(
+        "description = \"x\"\n[packages]\npacman = [\"a\"]\nbrew = [\"a\"]\napt = [\"a\"]\n",
+    );
+    load(tmp.path(), Platform::Arch).unwrap();
+
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/m/module.toml",
+            "description = \"x\"\n[platform.macos]\nfiles.track = [\"~/Library/LaunchAgents\"]\n",
+        ),
+        ("modules/m/units/agent/a.plist", ""),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `platform.macos.files.track[0]`: ~/Library/LaunchAgents overlaps ~/Library/LaunchAgents/a.plist from units/agent/a.plist: unit files are tracked from units/, do not also list them in `track`");
+
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/m/module.toml",
+            "description = \"x\"\n[platform.macos]\nunits.daemon = [\"a.plist\"]\n",
+        ),
+        ("modules/m/units/agent/a.plist", ""),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: `platform.macos.units.daemon[0]`: `a.plist` is in units/agent/, not units/daemon/; list `a.plist` under `units.agent`");
+}
+
+#[test]
+fn step_set_at_the_top_level_and_in_a_block() {
+    let tmp = single(
+        "description = \"x\"\n[steps]\nsystem = \"a\"\n[platform.debian]\nsteps.system = \"b\"\n",
+    );
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/m/module.toml: steps.system is set at the top level and in platform.debian: keep one (a shared script can branch on $DOMUS_PLATFORM)");
+    // Different phases are fine.
+    let tmp = single(
+        "description = \"x\"\n[steps]\nsystem = \"a\"\n[platform.debian]\nsteps.prepare = \"b\"\n",
+    );
+    load(tmp.path(), Platform::Arch).unwrap();
+}
+
+#[test]
+fn requires_and_after_in_blocks() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[platform.macos]\nrequires = [\"ghost\"]\n",
+        ),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/a/module.toml: `platform.macos.requires[0]`: unknown module `ghost`");
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[platform.macos]\nafter = [\"ghost\"]\n",
+        ),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/a/module.toml: `platform.macos.after[0]`: unknown module `ghost`");
+
+    // A block may require a module that runs only on its platform.
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[platform.macos]\nrequires = [\"mac\"]\n",
+        ),
+        (
+            "modules/mac/module.toml",
+            "description = \"x\"\nplatforms = [\"macos\"]\n",
+        ),
+    ]);
+    load(tmp.path(), Platform::Arch).unwrap();
+    // At the top level it may not.
+    fs::write(
+        tmp.path().join("modules/a/module.toml"),
+        "description = \"x\"\nrequires = [\"mac\"]\n",
+    )
+    .unwrap();
+    insta::assert_snapshot!(load_err(&tmp), @r#"module `a` requires `mac`, which does not run on arch (platforms = ["macos"])"#);
+}
+
+#[test]
+fn overlaps_are_checked_per_platform() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\nplatforms = [\"arch\"]\n[files]\ntrack = [\"~/.config/x\"]\n",
+        ),
+        (
+            "modules/b/module.toml",
+            "description = \"x\"\n[platform.macos]\nfiles.track = [\"~/.config/x\"]\n",
+        ),
+    ]);
+    load(tmp.path(), Platform::Arch).unwrap();
+
+    fs::write(
+        tmp.path().join("modules/b/module.toml"),
+        "description = \"x\"\n[platform.arch]\nfiles.track = [\"~/.config/x/y\"]\n",
+    )
+    .unwrap();
+    insta::assert_snapshot!(load_err(&tmp), @"module `a` tracks ~/.config/x (files.track) and module `b` tracks ~/.config/x/y (platform.arch.files.track): a file can belong to one module only");
+}
+
+#[test]
+fn aur_helper_is_needed_on_the_current_platform_only() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\nplatforms = [\"arch\"]\n[packages]\naur = [\"x-bin\"]\n",
+        ),
+    ]);
+    load(tmp.path(), Platform::Debian).unwrap();
+    let err = load(tmp.path(), Platform::Arch).unwrap_err().to_string();
+    assert!(err.contains("module `a` lists AUR packages"), "{err}");
+}
+
+#[test]
+fn duplicate_platform_table_gets_a_hint() {
+    let tmp = single(
+        "description = \"x\"\n[platform.debian]\npackages.apt = [\"a\"]\n[platform.debian]\nsteps.system = \"b\"\n",
+    );
+    insta::assert_snapshot!(load_err(&tmp), @r#"
+    invalid [CONFIG]/modules/m/module.toml: TOML parse error at line 4, column 11
+      |
+    4 | [platform.debian]
+      |           ^^^^^^
+    duplicate key
+    hint: write one [platform.<name>] header per platform, with dotted keys under it (packages.flatpak = [...], steps.system = "...")
+    "#);
+    // Reopening a table that dotted keys defined.
+    let tmp = single(
+        "description = \"x\"\n[platform.debian]\npackages.apt = [\"a\"]\n[platform.debian.packages]\nflatpak = [\"b\"]\n",
+    );
+    let err = load_err(&tmp);
+    assert!(
+        err.contains("duplicate key") && err.contains("hint: "),
+        "{err}"
+    );
+    // The same dotted key twice in a block.
+    let tmp = single(
+        "description = \"x\"\n[platform.debian]\npackages.apt = [\"a\"]\npackages.apt = [\"b\"]\n",
+    );
+    let err = load_err(&tmp);
+    assert!(
+        err.contains("duplicate key") && err.contains("hint: "),
+        "{err}"
+    );
+    // Other duplicate keys get no hint.
+    let tmp = single("description = \"x\"\n[files]\ntrack = []\ntrack = []\n");
+    let err = load_err(&tmp);
+    assert!(
+        err.contains("duplicate key") && !err.contains("hint"),
+        "{err}"
+    );
 }

@@ -1,0 +1,9 @@
+description = "Second terminal on the Mac"
+platforms = ["macos"]
+requires = ["kitty"]
+
+[packages]
+cask = ["iterm2"]
+
+[files]
+track = ["~/.config/iterm2"]

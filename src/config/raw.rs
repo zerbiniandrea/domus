@@ -7,6 +7,8 @@ use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
+use crate::model::Platform;
+
 /// `domus.toml`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,13 +16,64 @@ pub(super) struct RawProfile {
     pub(super) aur_helper: Option<String>,
 }
 
-/// `module.toml`.
+/// `module.toml`. The keys after `platform` are those a `[platform.<name>]` block also
+/// has ([`RawBlock`]); they are repeated rather than flattened, since `serde(flatten)`
+/// loses error spans.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawModule {
     pub(super) description: String,
     #[serde(default)]
     pub(super) disabled: bool,
+    pub(super) platforms: Option<Vec<Platform>>,
+    #[serde(default)]
+    pub(super) platform: RawPlatforms,
+    #[serde(default)]
+    pub(super) requires: Vec<String>,
+    #[serde(default)]
+    pub(super) after: Vec<String>,
+    #[serde(default)]
+    pub(super) packages: RawPackages,
+    #[serde(default)]
+    pub(super) files: RawFiles,
+    #[serde(default)]
+    pub(super) units: RawUnits,
+    #[serde(default)]
+    pub(super) steps: RawSteps,
+}
+
+/// `[platform]`: one optional block per platform. A struct rather than a map, so that an
+/// unknown platform name is an error with a span.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RawPlatforms {
+    pub(super) arch: Option<RawBlock>,
+    pub(super) debian: Option<RawBlock>,
+    pub(super) fedora: Option<RawBlock>,
+    pub(super) opensuse: Option<RawBlock>,
+    pub(super) macos: Option<RawBlock>,
+}
+
+impl RawPlatforms {
+    /// The blocks present, by platform.
+    pub(super) fn into_blocks(self) -> Vec<(Platform, RawBlock)> {
+        [
+            (Platform::Arch, self.arch),
+            (Platform::Debian, self.debian),
+            (Platform::Fedora, self.fedora),
+            (Platform::Opensuse, self.opensuse),
+            (Platform::Macos, self.macos),
+        ]
+        .into_iter()
+        .filter_map(|(p, block)| block.map(|b| (p, b)))
+        .collect()
+    }
+}
+
+/// `[platform.<name>]`, and the same keys at the top level.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RawBlock {
     #[serde(default)]
     pub(super) requires: Vec<String>,
     #[serde(default)]
@@ -42,6 +95,16 @@ pub(super) struct RawPackages {
     #[serde(default)]
     pub(super) pacman: Vec<String>,
     #[serde(default)]
+    pub(super) apt: Vec<String>,
+    #[serde(default)]
+    pub(super) dnf: Vec<String>,
+    #[serde(default)]
+    pub(super) zypper: Vec<String>,
+    #[serde(default)]
+    pub(super) brew: Vec<String>,
+    #[serde(default)]
+    pub(super) cask: Vec<String>,
+    #[serde(default)]
     pub(super) aur: Vec<String>,
     #[serde(default)]
     pub(super) flatpak: Vec<String>,
@@ -57,7 +120,7 @@ pub(super) struct RawFiles {
     pub(super) generated: Vec<String>,
 }
 
-/// `[units]`.
+/// `[units]`: one list per scope.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawUnits {
@@ -65,6 +128,10 @@ pub(super) struct RawUnits {
     pub(super) system: Vec<String>,
     #[serde(default)]
     pub(super) user: Vec<String>,
+    #[serde(default)]
+    pub(super) daemon: Vec<String>,
+    #[serde(default)]
+    pub(super) agent: Vec<String>,
 }
 
 /// `[steps]`.

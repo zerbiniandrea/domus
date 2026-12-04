@@ -19,7 +19,7 @@ use clap::{ArgAction, Parser, Subcommand};
 use crate::apply::{self, ApplyContext};
 use crate::backend::ProcessRunner;
 use crate::files::{State, Sudo};
-use crate::model::{Config, ModuleName, Target};
+use crate::model::{Config, ModuleName, Platform, Target};
 use crate::plan::{self, PlanInput, enabled_modules, inspect_all};
 use render::RenderOptions;
 
@@ -195,9 +195,6 @@ impl Workspace {
         if !home.is_absolute() {
             bail!("HOME must be an absolute path, got {}", home.display());
         }
-        let config_dir = cli.config.clone().unwrap_or_else(|| home.join("dotfiles"));
-        let config = crate::config::load(&config_dir)?;
-        let order = crate::graph::resolve(&config)?;
         let root = cli
             .root
             .canonicalize()
@@ -205,6 +202,13 @@ impl Workspace {
         if !root.is_dir() {
             bail!("root {} is not a directory", root.display());
         }
+        let platform = crate::platform::detect(&root)?;
+        if platform != Platform::Arch {
+            bail!("domus does not support {platform} yet");
+        }
+        let config_dir = cli.config.clone().unwrap_or_else(|| home.join("dotfiles"));
+        let config = crate::config::load(&config_dir, platform)?;
+        let order = crate::graph::resolve(&config)?;
         let target = Target {
             root,
             home: home.to_path_buf(),

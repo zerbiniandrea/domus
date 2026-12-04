@@ -1,0 +1,6 @@
+# The target root has no etc/os-release: the platform cannot be detected.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

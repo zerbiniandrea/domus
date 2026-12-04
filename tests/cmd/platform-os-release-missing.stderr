@@ -1,0 +1,1 @@
+error: cannot read [CWD]/root/etc/os-release to detect the platform: No such file or directory (os error 2)

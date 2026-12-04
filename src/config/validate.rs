@@ -8,10 +8,13 @@ use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
 use super::ConfigError;
-use super::raw::{RawModule, RawPackages, RawProfile, RawScript, StringOr};
+use super::raw::{
+    RawBlock, RawFiles, RawModule, RawPackages, RawProfile, RawScript, RawSteps, RawUnits, StringOr,
+};
+use crate::backend::naming;
 use crate::model::{
-    Module, ModuleName, PackageSpec, Phase, Profile, Source, Step, TrackedPath, UNITS_DIR,
-    UnitFile, UnitScope, UnitSpec, template_of,
+    Declared, Items, Module, ModuleName, PackageSpec, Phase, Platform, Profile, Source, Step,
+    TrackedPath, UNITS_DIR, UnitFile, UnitScope, UnitSpec,
 };
 
 /// Builds `ConfigError::Invalid` for one file.
@@ -56,59 +59,89 @@ impl Ctx<'_> {
             .collect()
     }
 
-    fn units(
-        &self,
-        key: &str,
-        names: Vec<String>,
-        scope: UnitScope,
-    ) -> Result<Vec<UnitSpec>, ConfigError> {
-        names
-            .into_iter()
-            .enumerate()
-            .map(|(i, name)| {
-                if is_blank_or_spaced(&name) {
-                    Err(self.invalid(format!("{key}[{i}]"), format!("invalid unit name {name:?}")))
-                } else {
-                    Ok(UnitSpec { name, scope })
-                }
-            })
-            .collect()
-    }
-
-    /// Flatten `[packages]` (pacman, then aur, then flatpak). Names must be non-empty
-    /// without whitespace, and listed once per module: a repeat in the same list or a name
-    /// under two sources is an error.
-    fn packages(&self, raw: RawPackages) -> Result<Vec<PackageSpec>, ConfigError> {
-        let mut seen: HashMap<String, Source> = HashMap::new();
-        let mut packages = Vec::new();
-        for (source, names) in [
-            (Source::Pacman, raw.pacman),
-            (Source::Aur, raw.aur),
-            (Source::Flatpak, raw.flatpak),
+    /// Flatten `[units]` in [`UnitScope`] order. Names must be non-empty without whitespace.
+    fn units(&self, prefix: &str, raw: RawUnits) -> Result<Vec<UnitSpec>, ConfigError> {
+        let RawUnits {
+            system,
+            user,
+            daemon,
+            agent,
+        } = raw;
+        let mut units = Vec::new();
+        for (scope, names) in [
+            (UnitScope::System, system),
+            (UnitScope::User, user),
+            (UnitScope::Daemon, daemon),
+            (UnitScope::Agent, agent),
         ] {
             for (i, name) in names.into_iter().enumerate() {
-                let key = format!("packages.{source}[{i}]");
                 if is_blank_or_spaced(&name) {
-                    return Err(self.invalid(key, format!("invalid package name {name:?}")));
+                    return Err(self.invalid(
+                        format!("{prefix}units.{scope}[{i}]"),
+                        format!("invalid unit name {name:?}"),
+                    ));
                 }
-                match seen.get(&name) {
-                    Some(&first) if first == source => {
-                        return Err(self.invalid(key, format!("duplicate package {name:?}")));
-                    }
-                    Some(&first) => {
-                        return Err(self.invalid(
-                            key,
-                            format!("package {name:?} is also listed in `packages.{first}`"),
-                        ));
-                    }
-                    None => {
-                        seen.insert(name.clone(), source);
-                    }
+                units.push(UnitSpec { name, scope });
+            }
+        }
+        Ok(units)
+    }
+
+    /// Flatten `[packages]` in [`Source`] order. Names must be non-empty without whitespace;
+    /// repeats are checked on the effective module (see [`check_packages`]).
+    fn packages(&self, prefix: &str, raw: RawPackages) -> Result<Vec<PackageSpec>, ConfigError> {
+        let RawPackages {
+            pacman,
+            apt,
+            dnf,
+            zypper,
+            brew,
+            cask,
+            aur,
+            flatpak,
+        } = raw;
+        let mut packages = Vec::new();
+        for (source, names) in [
+            (Source::Pacman, pacman),
+            (Source::Apt, apt),
+            (Source::Dnf, dnf),
+            (Source::Zypper, zypper),
+            (Source::Brew, brew),
+            (Source::Cask, cask),
+            (Source::Aur, aur),
+            (Source::Flatpak, flatpak),
+        ] {
+            for (i, name) in names.into_iter().enumerate() {
+                if is_blank_or_spaced(&name) {
+                    return Err(self.invalid(
+                        format!("{prefix}packages.{source}[{i}]"),
+                        format!("invalid package name {name:?}"),
+                    ));
                 }
                 packages.push(PackageSpec { name, source });
             }
         }
         Ok(packages)
+    }
+
+    fn steps(
+        &self,
+        prefix: &str,
+        module_dir: &Path,
+        raw: RawSteps,
+    ) -> Result<BTreeMap<Phase, Step>, ConfigError> {
+        let mut steps = BTreeMap::new();
+        for (phase, step) in [
+            (Phase::Prepare, raw.prepare),
+            (Phase::System, raw.system),
+            (Phase::Session, raw.session),
+        ] {
+            if let Some(step) = step {
+                let key = format!("{prefix}steps.{phase}");
+                steps.insert(phase, self.step(&key, module_dir, step)?);
+            }
+        }
+        Ok(steps)
     }
 
     fn step(
@@ -126,6 +159,28 @@ impl Ctx<'_> {
                 .map(Step::Script)
                 .map_err(|why| self.invalid(format!("{key}.script"), why)),
         }
+    }
+
+    /// The keys of the top level (`prefix` empty) or of a platform block (`prefix`
+    /// `platform.<name>.`), each value checked on its own.
+    fn items(&self, prefix: &str, module_dir: &Path, raw: RawBlock) -> Result<Items, ConfigError> {
+        let RawBlock {
+            requires,
+            after,
+            packages,
+            files: RawFiles { track, generated },
+            units,
+            steps,
+        } = raw;
+        Ok(Items {
+            requires: self.module_names(&format!("{prefix}requires"), requires)?,
+            after: self.module_names(&format!("{prefix}after"), after)?,
+            packages: self.packages(prefix, packages)?,
+            track: self.tracked_paths(&format!("{prefix}files.track"), track)?,
+            generated: self.tracked_paths(&format!("{prefix}files.generated"), generated)?,
+            units: self.units(prefix, units)?,
+            steps: self.steps(prefix, module_dir, steps)?,
+        })
     }
 }
 
@@ -156,57 +211,285 @@ fn is_plain_command(s: &str) -> bool {
     !is_blank_or_spaced(s) && !s.contains('/') && !s.starts_with('-')
 }
 
-/// Validate a `module.toml` found in `dir` (absolute).
+/// The key prefix of a platform block's entries: `platform.<name>.`.
+pub(super) fn block_prefix(platform: Platform) -> String {
+    format!("platform.{platform}.")
+}
+
+/// The two layers of the effective module on `platform`, with their key prefixes: the top
+/// level (what applies there) and the platform's block (empty when absent).
+pub(super) fn layers(declared: &Declared, platform: Platform) -> [(String, Items); 2] {
+    [
+        (String::new(), declared.top.on(platform)),
+        (
+            block_prefix(platform),
+            declared.blocks.get(&platform).cloned().unwrap_or_default(),
+        ),
+    ]
+}
+
+/// `["arch", "debian"]`, as written in `platforms`.
+pub(super) fn fmt_platforms(list: &[Platform]) -> String {
+    let names: Vec<String> = list.iter().map(|p| format!("\"{p}\"")).collect();
+    format!("[{}]", names.join(", "))
+}
+
+fn join_names<T: std::fmt::Display>(items: &[T]) -> String {
+    items
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Validate a `module.toml` found in `dir` (absolute), on every platform it runs on. The
+/// module's effective fields are those of `current`.
 pub(super) fn module(
     name: ModuleName,
     dir: PathBuf,
     file: &Path,
     raw: RawModule,
+    current: Platform,
 ) -> Result<Module, ConfigError> {
     let ctx = Ctx { file };
+    let RawModule {
+        description,
+        disabled,
+        platforms,
+        platform,
+        requires,
+        after,
+        packages,
+        files,
+        units,
+        steps,
+    } = raw;
 
-    if raw.description.trim().is_empty() {
+    if description.trim().is_empty() {
         return Err(ctx.invalid(
             "description",
             "must not be empty: say why this module exists",
         ));
     }
-
-    let packages = ctx.packages(raw.packages)?;
-
-    let mut units = ctx.units("units.system", raw.units.system, UnitScope::System)?;
-    units.extend(ctx.units("units.user", raw.units.user, UnitScope::User)?);
-
-    let unit_files = unit_files(&dir)?;
-    check_unit_scopes(&ctx, &units, &unit_files)?;
-    let track = ctx.tracked_paths("files.track", raw.files.track)?;
-    check_units_not_tracked(&ctx, &track, &unit_files)?;
-
-    let mut steps = BTreeMap::new();
-    if let Some(step) = raw.steps.prepare {
-        steps.insert(Phase::Prepare, ctx.step("steps.prepare", &dir, step)?);
-    }
-    if let Some(step) = raw.steps.system {
-        steps.insert(Phase::System, ctx.step("steps.system", &dir, step)?);
-    }
-    if let Some(step) = raw.steps.session {
-        steps.insert(Phase::Session, ctx.step("steps.session", &dir, step)?);
+    if let Some(list) = &platforms {
+        check_platforms_list(&ctx, list)?;
     }
 
-    Ok(Module {
-        disabled: raw.disabled,
-        requires: ctx.module_names("requires", raw.requires)?,
-        after: ctx.module_names("after", raw.after)?,
+    let top = RawBlock {
+        requires,
+        after,
+        packages,
+        files,
+        units,
+        steps,
+    };
+    let top = ctx.items("", &dir, top)?;
+    let mut blocks = BTreeMap::new();
+    for (p, block) in platform.into_blocks() {
+        blocks.insert(p, ctx.items(&block_prefix(p), &dir, block)?);
+    }
+    let declared = Declared {
+        top,
+        blocks,
+        unit_files: unit_files(&dir)?,
+    };
+
+    check_where(&ctx, &declared, platforms.as_deref())?;
+    check_unit_scopes(&ctx, "", &declared.top.units, &declared.unit_files)?;
+    for (p, block) in &declared.blocks {
+        check_unit_scopes(&ctx, &block_prefix(*p), &block.units, &declared.unit_files)?;
+    }
+    let targets = platforms.clone().unwrap_or_else(|| Platform::ALL.to_vec());
+    for p in targets {
+        check_effective(&ctx, &declared, p)?;
+    }
+
+    let Items {
+        requires,
+        after,
         packages,
         track,
-        generated: ctx.tracked_paths("files.generated", raw.files.generated)?,
+        generated,
         units,
-        unit_files,
         steps,
-        description: raw.description,
+    } = declared.effective(current);
+    Ok(Module {
+        disabled,
+        platforms,
+        requires,
+        after,
+        packages,
+        track,
+        generated,
+        units,
+        unit_files: declared.unit_files_on(current),
+        steps,
+        declared,
+        description,
         name,
         dir,
     })
+}
+
+/// `platforms` must be non-empty, without repeats (unknown names fail to parse).
+fn check_platforms_list(ctx: &Ctx<'_>, list: &[Platform]) -> Result<(), ConfigError> {
+    if list.is_empty() {
+        return Err(ctx.invalid(
+            "platforms",
+            "must not be empty: remove it to run the module everywhere",
+        ));
+    }
+    for (i, p) in list.iter().enumerate() {
+        if list[..i].contains(p) {
+            return Err(ctx.invalid(
+                format!("platforms[{i}]"),
+                format!("duplicate platform `{p}`"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Everything declared must be able to apply somewhere: no block for a platform outside
+/// `platforms`, no source or scope in a block that its platform does not have, no top-level
+/// source or scope that none of the module's platforms has.
+fn check_where(
+    ctx: &Ctx<'_>,
+    declared: &Declared,
+    platforms: Option<&[Platform]>,
+) -> Result<(), ConfigError> {
+    for (p, block) in &declared.blocks {
+        if let Some(list) = platforms
+            && !list.contains(p)
+        {
+            return Err(ctx.invalid(
+                format!("platform.{p}"),
+                format!(
+                    "{p} is not in platforms = {}: this block would never apply",
+                    fmt_platforms(list)
+                ),
+            ));
+        }
+        if let Some(pkg) = block
+            .packages
+            .iter()
+            .find(|x| !x.source.platforms().contains(p))
+        {
+            return Err(ctx.invalid(
+                format!("platform.{p}.packages.{}", pkg.source),
+                format!(
+                    "{p} has no {} (sources there: {})",
+                    pkg.source,
+                    join_names(&p.sources())
+                ),
+            ));
+        }
+        if let Some(unit) = block
+            .units
+            .iter()
+            .find(|u| !u.scope.platforms().contains(p))
+        {
+            return Err(ctx.invalid(
+                format!("platform.{p}.units.{}", unit.scope),
+                format!(
+                    "{p} has no {} units (scopes there: {})",
+                    unit.scope,
+                    join_names(&p.scopes())
+                ),
+            ));
+        }
+    }
+    let Some(list) = platforms else {
+        return Ok(());
+    };
+    let never = |on: &[Platform]| !list.iter().any(|p| on.contains(p));
+    if let Some(pkg) = declared
+        .top
+        .packages
+        .iter()
+        .find(|x| never(x.source.platforms()))
+    {
+        return Err(ctx.invalid(
+            format!("packages.{}", pkg.source),
+            format!(
+                "{} is on {} only, none of platforms = {}: it would never apply",
+                pkg.source,
+                join_names(pkg.source.platforms()),
+                fmt_platforms(list)
+            ),
+        ));
+    }
+    if let Some(unit) = declared
+        .top
+        .units
+        .iter()
+        .find(|u| never(u.scope.platforms()))
+    {
+        return Err(ctx.invalid(
+            format!("units.{}", unit.scope),
+            format!(
+                "{} units are on {} only, none of platforms = {}: they would never apply",
+                unit.scope,
+                join_names(unit.scope.platforms()),
+                fmt_platforms(list)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The checks on the effective module for `platform`: packages listed once, each step
+/// phase set once, unit files not also tracked.
+fn check_effective(
+    ctx: &Ctx<'_>,
+    declared: &Declared,
+    platform: Platform,
+) -> Result<(), ConfigError> {
+    let layers = layers(declared, platform);
+    check_packages(ctx, &layers)?;
+    let [(_, top), (_, block)] = &layers;
+    if let Some(phase) = top.steps.keys().find(|p| block.steps.contains_key(p)) {
+        return Err(ConfigError::StepTwice {
+            path: ctx.file.to_path_buf(),
+            phase: *phase,
+            platform,
+        });
+    }
+    let unit_files = declared.unit_files_on(platform);
+    for (prefix, items) in &layers {
+        check_units_not_tracked(ctx, prefix, &items.track, &unit_files)?;
+    }
+    Ok(())
+}
+
+/// A module lists each package once on a platform: a repeat (in one list, or in the top
+/// level and the block) or a name under two sources is an error.
+fn check_packages(ctx: &Ctx<'_>, layers: &[(String, Items)]) -> Result<(), ConfigError> {
+    let mut seen: HashMap<&str, String> = HashMap::new();
+    for (prefix, items) in layers {
+        let mut index: HashMap<Source, usize> = HashMap::new();
+        for p in &items.packages {
+            let i = index.entry(p.source).or_default();
+            let list = format!("{prefix}packages.{}", p.source);
+            let key = format!("{list}[{i}]");
+            *i += 1;
+            match seen.get(p.name.as_str()) {
+                Some(first) if *first == list => {
+                    return Err(ctx.invalid(key, format!("duplicate package {:?}", p.name)));
+                }
+                Some(first) => {
+                    return Err(ctx.invalid(
+                        key,
+                        format!("package {:?} is also listed in `{first}`", p.name),
+                    ));
+                }
+                None => {
+                    seen.insert(&p.name, list);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_blank_or_spaced(s: &str) -> bool {
@@ -270,8 +553,9 @@ fn script_path(module_dir: &Path, script: &str) -> Result<PathBuf, String> {
     Ok(rel.to_path_buf())
 }
 
-/// The files in `<dir>/units/`: only `user/` and `system/` folders may be there, holding
-/// regular files and folders (drop-ins). Symlinks and special files are errors. Sorted.
+/// The files in `<dir>/units/`: only `system/`, `user/`, `daemon/` and `agent/` folders may
+/// be there, holding regular files and folders (drop-ins). Symlinks and special files are
+/// errors. Sorted.
 fn unit_files(dir: &Path) -> Result<Vec<UnitFile>, ConfigError> {
     let units = dir.join(UNITS_DIR);
     let layout = |path: &Path, message: &str| ConfigError::UnitsLayout {
@@ -298,15 +582,14 @@ fn unit_files(dir: &Path) -> Result<Vec<UnitFile>, ConfigError> {
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let path = entry.path();
-        let scope = match entry.file_name().to_str() {
-            Some("user") => UnitScope::User,
-            Some("system") => UnitScope::System,
-            _ => {
-                return Err(layout(
-                    &path,
-                    "only `user/` and `system/` folders are allowed in units/",
-                ));
-            }
+        let Some(scope) = UnitScope::ALL
+            .into_iter()
+            .find(|s| entry.file_name() == s.name())
+        else {
+            return Err(layout(
+                &path,
+                "only `system/`, `user/`, `daemon/` and `agent/` folders are allowed in units/",
+            ));
         };
         if !entry.file_type().map_err(read_err(&path))?.is_dir() {
             return Err(layout(&path, "must be a real directory"));
@@ -346,9 +629,11 @@ fn unit_files(dir: &Path) -> Result<Vec<UnitFile>, ConfigError> {
 }
 
 /// A `[units]` entry naming a unit (or an instance of a template) this module ships only in
-/// the *other* scope's folder is listed under the wrong scope.
+/// another scope's folder is listed under the wrong scope. `prefix` is the key prefix of
+/// the layer `units` come from.
 fn check_unit_scopes(
     ctx: &Ctx<'_>,
+    prefix: &str,
     units: &[UnitSpec],
     files: &[UnitFile],
 ) -> Result<(), ConfigError> {
@@ -360,19 +645,19 @@ fn check_unit_scopes(
     let mut index: HashMap<UnitScope, usize> = HashMap::new();
     for unit in units {
         let i = index.entry(unit.scope).or_default();
-        let key = format!("units.{}[{i}]", unit.scope);
+        let key = format!("{prefix}units.{}[{i}]", unit.scope);
         *i += 1;
-        let other = match unit.scope {
-            UnitScope::System => UnitScope::User,
-            UnitScope::User => UnitScope::System,
-        };
         let names: Vec<String> = std::iter::once(unit.name.clone())
-            .chain(template_of(&unit.name))
+            .chain(naming(unit.scope).template_of(&unit.name))
             .collect();
-        let here = names.iter().any(|n| ships(unit.scope, n));
-        if let Some(there) = names.iter().find(|n| ships(other, n))
-            && !here
-        {
+        if names.iter().any(|n| ships(unit.scope, n)) {
+            continue;
+        }
+        let elsewhere = UnitScope::ALL
+            .into_iter()
+            .filter(|s| *s != unit.scope)
+            .find_map(|s| names.iter().find(|n| ships(s, n)).map(|n| (s, n)));
+        if let Some((other, there)) = elsewhere {
             return Err(ctx.invalid(
                 key,
                 format!(
@@ -387,8 +672,10 @@ fn check_unit_scopes(
 }
 
 /// A unit file must not also be covered by one of the module's own `track` entries.
+/// `prefix` is the key prefix of the layer `track` comes from.
 fn check_units_not_tracked(
     ctx: &Ctx<'_>,
+    prefix: &str,
     track: &[TrackedPath],
     files: &[UnitFile],
 ) -> Result<(), ConfigError> {
@@ -398,7 +685,7 @@ fn check_units_not_tracked(
             .find(|f| f.tracked().is_within(t) || t.is_within(&f.tracked()))
         {
             return Err(ctx.invalid(
-                format!("files.track[{i}]"),
+                format!("{prefix}files.track[{i}]"),
                 format!(
                     "{t} overlaps {} from {}: unit files are tracked from units/, do not \
                      also list them in `track`",

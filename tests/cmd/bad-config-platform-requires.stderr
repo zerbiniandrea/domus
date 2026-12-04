@@ -1,0 +1,1 @@
+error: module `waybar` requires `hyprland`, which does not run on macos (platforms = ["arch"])

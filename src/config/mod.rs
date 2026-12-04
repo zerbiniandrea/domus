@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
 
-use crate::model::{Config, Module, ModuleName, Profile, Source, TrackedPath, UNITS_DIR};
+use crate::model::{
+    Config, Items, Module, ModuleName, Phase, Platform, Profile, Source, TrackedPath, UNITS_DIR,
+};
 
 /// File name of the machine profile, at the config root.
 pub const PROFILE_FILE: &str = "domus.toml";
@@ -46,11 +48,13 @@ pub enum ConfigError {
         source: io::Error,
     },
     /// A config file is not valid TOML or does not match the expected schema.
-    #[error("invalid {}: {error}", path.display())]
+    #[error("invalid {}: {error}{}", path.display(), hint.map_or_default(|h| format!("hint: {h}\n")))]
     Parse {
         path: PathBuf,
         /// Boxed: toml's error is large and would bloat every `Result`.
         error: Box<toml::de::Error>,
+        /// Printed after the error, for mistakes with a known fix.
+        hint: Option<&'static str>,
     },
     /// Walking `modules/` failed.
     #[error("cannot scan {}", path.display())]
@@ -134,6 +138,30 @@ pub enum ConfigError {
         first: Box<Claim>,
         second: Box<Claim>,
     },
+    /// A step phase is set both at the top level and in a platform block.
+    #[error(
+        "{}: steps.{phase} is set at the top level and in platform.{platform}: keep one (a \
+         shared script can branch on $DOMUS_PLATFORM)",
+        path.display()
+    )]
+    StepTwice {
+        path: PathBuf,
+        phase: Phase,
+        platform: Platform,
+    },
+    /// A module requires, on a platform it runs on, a module that does not run there.
+    #[error(
+        "module `{module}` requires `{required}`, which does not run on {platform} \
+         (platforms = {})",
+        validate::fmt_platforms(platforms)
+    )]
+    RequiresOtherPlatform {
+        module: ModuleName,
+        required: ModuleName,
+        platform: Platform,
+        /// The required module's `platforms`.
+        platforms: Vec<Platform>,
+    },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -183,12 +211,13 @@ fn fmt_aur_modules(modules: &[ModuleName]) -> String {
     }
 }
 
-/// Load and validate the config directory `dir`.
+/// Load and validate the config directory `dir`, for every platform; the modules' effective
+/// fields are those of `platform`.
 ///
 /// Reads `<dir>/domus.toml` and every `module.toml` found at any depth under
 /// `<dir>/modules/` (a missing `modules/` means no modules). All paths in the result are
 /// absolute, rooted at the canonicalized `dir`.
-pub fn load(dir: &Path) -> Result<Config, ConfigError> {
+pub fn load(dir: &Path, platform: Platform) -> Result<Config, ConfigError> {
     let dir = dir
         .canonicalize()
         .map_err(|source| ConfigError::ConfigDir {
@@ -203,16 +232,18 @@ pub fn load(dir: &Path) -> Result<Config, ConfigError> {
     for (name, module_dir) in discover(&dir.join(MODULES_DIR))? {
         let file = module_dir.join(MODULE_FILE);
         let raw = parse_module(&file)?;
-        let module = validate::module(name.clone(), module_dir, &file, raw)?;
+        let module = validate::module(name.clone(), module_dir, &file, raw, platform)?;
         modules.insert(name, module);
     }
     check_after_targets(&modules)?;
-    check_aur_helper(&profile_path, &profile, &modules)?;
+    check_requires(&modules)?;
+    check_aur_helper(&profile_path, &profile, &modules, platform)?;
     check_overlaps(&modules)?;
 
     Ok(Config {
         dir,
         profile,
+        platform,
         modules,
     })
 }
@@ -233,8 +264,33 @@ fn read_file(path: &Path) -> Result<String, ConfigError> {
 fn parse_str<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T, ConfigError> {
     toml::from_str(text).map_err(|error| ConfigError::Parse {
         path: path.to_path_buf(),
+        hint: duplicate_platform_hint(text, &error),
         error: Box::new(error),
     })
+}
+
+/// TOML forbids defining a table twice, an easy mistake with `[platform.<name>]` blocks.
+fn duplicate_platform_hint(text: &str, error: &toml::de::Error) -> Option<&'static str> {
+    if !error.message().contains("duplicate key") {
+        return None;
+    }
+    let start = error.span()?.start;
+    // The table the duplicate is in: the last header at or before the error.
+    let header = text
+        .get(..start)?
+        .lines()
+        .chain(text.get(start..)?.lines().take(1))
+        .filter(|l| l.trim_start().starts_with('['))
+        .last()?;
+    header
+        .trim_start()
+        .trim_start_matches('[')
+        .trim_start()
+        .starts_with("platform")
+        .then_some(
+            "write one [platform.<name>] header per platform, with dotted keys under it \
+             (packages.flatpak = [...], steps.system = \"...\")",
+        )
 }
 
 /// Read `domus.toml`. Leftover keys of older formats (`requires`, `disabled`) get dedicated
@@ -305,34 +361,83 @@ fn is_skipped_dir(entry: &walkdir::DirEntry) -> bool {
             .is_some_and(|parent| parent.join(MODULE_FILE).is_file())
 }
 
-/// Every `after` entry must name an existing module (enabled or not), to catch typos.
+/// The top level and every platform block of `module`, with their key prefixes.
+fn all_layers(module: &Module) -> impl Iterator<Item = (String, &Items)> {
+    std::iter::once((String::new(), &module.declared.top)).chain(
+        module
+            .declared
+            .blocks
+            .iter()
+            .map(|(p, items)| (validate::block_prefix(*p), items)),
+    )
+}
+
+/// Every `after` entry (top level and blocks) must name an existing module (enabled or
+/// not), to catch typos.
 fn check_after_targets(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigError> {
     for module in modules.values() {
-        for (i, target) in module.after.iter().enumerate() {
-            if !modules.contains_key(target) {
-                return Err(ConfigError::Invalid {
-                    path: module.dir.join(MODULE_FILE),
-                    key: format!("after[{i}]"),
-                    message: format!("unknown module `{target}`"),
-                });
+        for (prefix, items) in all_layers(module) {
+            for (i, target) in items.after.iter().enumerate() {
+                if !modules.contains_key(target) {
+                    return Err(ConfigError::Invalid {
+                        path: module.dir.join(MODULE_FILE),
+                        key: format!("{prefix}after[{i}]"),
+                        message: format!("unknown module `{target}`"),
+                    });
+                }
             }
         }
     }
     Ok(())
 }
 
-/// Enabled modules listing AUR packages need `aur_helper`: there is no hidden default.
+/// On every platform a module runs on, each `requires` entry must name an existing module
+/// that also runs there. (Whether it is disabled is checked by [`crate::graph`].)
+fn check_requires(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigError> {
+    for module in modules.values() {
+        for (prefix, items) in all_layers(module) {
+            for (i, target) in items.requires.iter().enumerate() {
+                if !modules.contains_key(target) {
+                    return Err(ConfigError::Invalid {
+                        path: module.dir.join(MODULE_FILE),
+                        key: format!("{prefix}requires[{i}]"),
+                        message: format!("unknown module `{target}`"),
+                    });
+                }
+            }
+        }
+        for platform in module.targets() {
+            let effective = module.declared.effective(platform);
+            for target in &effective.requires {
+                let required = &modules[target];
+                if !required.runs_on(platform) {
+                    return Err(ConfigError::RequiresOtherPlatform {
+                        module: module.name.clone(),
+                        required: target.clone(),
+                        platform,
+                        platforms: required.platforms.clone().unwrap_or_default(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Enabled modules of `platform` listing AUR packages need `aur_helper`: there is no
+/// hidden default.
 fn check_aur_helper(
     file: &Path,
     profile: &Profile,
     modules: &BTreeMap<ModuleName, Module>,
+    platform: Platform,
 ) -> Result<(), ConfigError> {
     if profile.aur_helper.is_some() {
         return Ok(());
     }
     let listing: Vec<ModuleName> = modules
         .values()
-        .filter(|m| !m.disabled)
+        .filter(|m| !m.disabled && m.runs_on(platform))
         .filter(|m| m.packages.iter().any(|p| p.source == Source::Aur))
         .map(|m| m.name.clone())
         .collect();
@@ -346,35 +451,53 @@ fn check_aur_helper(
     }
 }
 
-/// No path may be claimed by two enabled modules, through `track` or `units/`: equal paths,
-/// or one inside the other (a tracked directory containing another module's file). A path
-/// inside one of the outer module's `generated` entries is not claimed by it, so it may
-/// belong to another module.
+/// On each platform, no path may be claimed by two enabled modules running there, through
+/// `track` or `units/`: equal paths, or one inside the other (a tracked directory
+/// containing another module's file). A path inside one of the outer module's `generated`
+/// entries is not claimed by it, so it may belong to another module.
 fn check_overlaps(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigError> {
-    let enabled: Vec<&Module> = modules.values().filter(|m| !m.disabled).collect();
-    let claims: Vec<(&Module, Claim)> = enabled
-        .iter()
-        .flat_map(|m| {
-            let tracks = m.track.iter().map(|t| Claim {
-                module: m.name.clone(),
-                path: t.clone(),
-                via: "files.track".to_owned(),
-            });
-            let units = m.unit_files.iter().map(|u| Claim {
+    for platform in Platform::ALL {
+        check_overlaps_on(modules, platform)?;
+    }
+    Ok(())
+}
+
+fn check_overlaps_on(
+    modules: &BTreeMap<ModuleName, Module>,
+    platform: Platform,
+) -> Result<(), ConfigError> {
+    // (the claiming module's effective `generated`, claim)
+    let mut claims: Vec<(Vec<TrackedPath>, Claim)> = Vec::new();
+    for m in modules
+        .values()
+        .filter(|m| !m.disabled && m.runs_on(platform))
+    {
+        let generated = m.declared.effective(platform).generated;
+        for (prefix, items) in validate::layers(&m.declared, platform) {
+            for t in items.track {
+                let claim = Claim {
+                    module: m.name.clone(),
+                    path: t,
+                    via: format!("{prefix}files.track"),
+                };
+                claims.push((generated.clone(), claim));
+            }
+        }
+        for u in m.declared.unit_files_on(platform) {
+            let claim = Claim {
                 module: m.name.clone(),
                 path: u.tracked(),
                 via: u.shown(),
-            });
-            tracks.chain(units).map(move |c| (*m, c))
-        })
-        .collect();
-    let covers = |outer: &(&Module, Claim), inner: &Claim| {
-        inner.path.is_within(&outer.1.path)
-            && !outer.0.generated.iter().any(|g| inner.path.is_within(g))
+            };
+            claims.push((generated.clone(), claim));
+        }
+    }
+    let covers = |(generated, outer): &(Vec<TrackedPath>, Claim), inner: &Claim| {
+        inner.path.is_within(&outer.path) && !generated.iter().any(|g| inner.path.is_within(g))
     };
     for (i, a) in claims.iter().enumerate() {
         for b in &claims[i + 1..] {
-            if a.0.name != b.0.name && (covers(a, &b.1) || covers(b, &a.1)) {
+            if a.1.module != b.1.module && (covers(a, &b.1) || covers(b, &a.1)) {
                 return Err(ConfigError::Overlap {
                     first: Box::new(a.1.clone()),
                     second: Box::new(b.1.clone()),

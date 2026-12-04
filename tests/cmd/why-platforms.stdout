@@ -1,0 +1,14 @@
+module kitty: Terminal, on every desktop
+  folder       modules/kitty
+  status       enabled
+  platforms    arch, debian, macos
+  required by  iterm
+  packages     kitty (cask), kitty (apt) [debian], net.kovidgoyal.kitty (flatpak) [debian]
+  tracks       ~/.config/kitty, ~/.config/environment.d/kitty.conf [arch]
+  steps        system: script debian.sh [debian]
+
+package kitty (apt)
+  kitty Terminal, on every desktop [debian]
+
+package kitty (cask)
+  kitty Terminal, on every desktop

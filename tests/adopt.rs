@@ -23,6 +23,9 @@ impl Env {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("cfg")).unwrap();
         fs::create_dir_all(tmp.path().join("root/home/me")).unwrap();
+        // domus reads the platform from the target root.
+        fs::create_dir_all(tmp.path().join("root/etc")).unwrap();
+        fs::write(tmp.path().join("root/etc/os-release"), "ID=arch\n").unwrap();
         Self { tmp }
     }
 

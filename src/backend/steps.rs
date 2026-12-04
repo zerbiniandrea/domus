@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::model::{Module, Phase, Step, Target};
+use crate::model::{Module, Phase, Platform, Step, Target};
 
 use super::error::BackendError;
 use super::runner::{Cmd, CommandRunner};
@@ -17,6 +17,8 @@ pub struct StepContext<'a> {
     pub target: &'a Target,
     /// The config directory, exported as `DOMUS_CONFIG`.
     pub config_dir: &'a Path,
+    /// The detected platform, exported as `DOMUS_PLATFORM`.
+    pub platform: Platform,
     /// `WAYLAND_DISPLAY` of the environment domus runs in. `session` steps only run when this
     /// is set and non-empty.
     pub wayland_display: Option<OsString>,
@@ -28,11 +30,13 @@ impl<'a> StepContext<'a> {
         runner: &'a dyn CommandRunner,
         target: &'a Target,
         config_dir: &'a Path,
+        platform: Platform,
     ) -> Self {
         Self {
             runner,
             target,
             config_dir,
+            platform,
             wayland_display: std::env::var_os("WAYLAND_DISPLAY"),
         }
     }
@@ -64,7 +68,8 @@ pub enum StepOutcome {
 ///
 /// Inline steps run as `bash -euo pipefail -c <command>`, scripts as
 /// `bash -euo pipefail <module dir>/<script>`; the working directory is the module directory
-/// and `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR` and `DOMUS_CONFIG` are exported.
+/// and `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR`, `DOMUS_CONFIG` and `DOMUS_PLATFORM`
+/// are exported.
 /// `session` steps are skipped without a graphical session (see
 /// [`StepContext::skip_reason`]). A non-zero exit is [`BackendError::StepFailed`].
 pub fn run_step(
@@ -86,7 +91,8 @@ pub fn run_step(
         .env("DOMUS_ROOT", &ctx.target.root)
         .env("DOMUS_MODULE", &module.name.0)
         .env("DOMUS_MODULE_DIR", &module.dir)
-        .env("DOMUS_CONFIG", ctx.config_dir);
+        .env("DOMUS_CONFIG", ctx.config_dir)
+        .env("DOMUS_PLATFORM", ctx.platform.name());
     let status = ctx.runner.interactive(&cmd)?;
     if status.success() {
         Ok(StepOutcome::Ran)
@@ -122,6 +128,8 @@ mod tests {
             units: vec![],
             unit_files: vec![],
             disabled: false,
+            platforms: None,
+            declared: crate::model::Declared::default(),
             steps: BTreeMap::new(),
         }
     }
@@ -138,6 +146,7 @@ mod tests {
             runner,
             target,
             config_dir: Path::new("/cfg"),
+            platform: Platform::Arch,
             wayland_display: Some("wayland-1".into()),
         }
     }
@@ -175,6 +184,7 @@ mod tests {
             Some(OsStr::new("/cfg/modules/noctalia"))
         );
         assert_eq!(env("DOMUS_CONFIG"), Some(OsStr::new("/cfg")));
+        assert_eq!(env("DOMUS_PLATFORM"), Some(OsStr::new("arch")));
     }
 
     #[test]

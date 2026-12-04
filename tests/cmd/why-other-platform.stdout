@@ -1,0 +1,7 @@
+module iterm: Second terminal on the Mac
+  folder       modules/iterm
+  status       not on arch
+  platforms    macos
+  requires     kitty
+  packages     iterm2 (cask)
+  tracks       ~/.config/iterm2

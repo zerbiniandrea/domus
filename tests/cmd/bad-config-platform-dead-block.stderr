@@ -1,0 +1,1 @@
+error: [CWD]/cfg/modules/kitty/module.toml: `platform.debian`: debian is not in platforms = ["arch", "macos"]: this block would never apply

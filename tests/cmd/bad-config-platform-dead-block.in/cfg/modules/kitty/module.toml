@@ -1,0 +1,5 @@
+description = "Terminal"
+platforms = ["arch", "macos"]
+
+[platform.debian]
+packages.apt = ["kitty"]

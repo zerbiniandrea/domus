@@ -79,6 +79,27 @@ pub fn package_backend<'a>(
         Source::Pacman => Box::new(Pacman::new(runner, target)),
         Source::Aur => Box::new(Aur::new(runner, target, aur_helper)),
         Source::Flatpak => Box::new(Flatpak::new(runner, target)),
+        source @ (Source::Apt | Source::Dnf | Source::Zypper | Source::Brew | Source::Cask) => {
+            Box::new(NoBackend(source))
+        }
+    }
+}
+
+/// A source domus validates in module.toml but cannot query or install yet. Not reached
+/// in practice: domus stops on platforms other than arch before planning.
+struct NoBackend(Source);
+
+impl PackageBackend for NoBackend {
+    fn source(&self) -> Source {
+        self.0
+    }
+
+    fn installed(&self) -> Result<BTreeSet<String>, BackendError> {
+        Err(BackendError::NoBackend(self.0))
+    }
+
+    fn install(&self, _names: &[String]) -> Result<(), BackendError> {
+        Err(BackendError::NoBackend(self.0))
     }
 }
 
@@ -343,6 +364,8 @@ mod tests {
             units: vec![],
             unit_files: vec![],
             disabled: false,
+            platforms: None,
+            declared: crate::model::Declared::default(),
             steps: BTreeMap::new(),
         }
     }
@@ -603,6 +626,23 @@ mod tests {
             assert_eq!(backend.source(), source);
             backend.install(&[]).unwrap();
         }
+        assert_eq!(fake.command_lines(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn sources_without_a_backend_fail_clearly() {
+        let target = live();
+        let fake = FakeRunner::new();
+        let apt = package_backend(Source::Apt, &fake, &target, None);
+        assert_eq!(apt.source(), Source::Apt);
+        assert_eq!(
+            apt.missing(&set(&["git"])).unwrap_err().to_string(),
+            "domus has no apt backend yet"
+        );
+        assert_eq!(
+            apt.install(&names(&["git"])).unwrap_err().to_string(),
+            "domus has no apt backend yet"
+        );
         assert_eq!(fake.command_lines(), Vec::<String>::new());
     }
 

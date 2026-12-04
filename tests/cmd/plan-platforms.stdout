@@ -1,0 +1,6 @@
+files
+  + ~/.config/environment.d/kitty.conf (kitty): new, mode 644
+  + ~/.config/kitty/kitty.conf (kitty): new, mode 644
+
+other platforms: iterm
+Plan: write 2 files.

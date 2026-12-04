@@ -1,0 +1,4 @@
+# --root pointing nowhere: checked before the config is read.
+args = "--root /nonexistent/root plan"
+status.code = 1
+env.inherit = false

@@ -1,0 +1,1 @@
+error: [CWD]/cfg/modules/kitty/module.toml: steps.system is set at the top level and in platform.debian: keep one (a shared script can branch on $DOMUS_PLATFORM)

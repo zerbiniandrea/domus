@@ -1,0 +1,7 @@
+description = "Terminal"
+
+[platform.debian]
+packages.apt = ["kitty"]
+
+[platform.debian]
+steps.system = "echo debian"

@@ -136,6 +136,49 @@ until they are replaced:
 A symlinked directory *above* a tracked path (say `~/.config` itself) is reported and
 left alone; replace it by hand.
 
+## Multiple platforms
+
+One repo can describe machines of several platforms: `arch`, `debian` (Ubuntu, Mint…),
+`fedora`, `opensuse` and `macos`. domus detects the platform (from `/etc/os-release` on
+Linux) and applies only what belongs to it. For now it only *runs* on Arch: on the others
+it stops with `domus does not support debian yet`, but the config for them is already
+checked on every machine, so a mistake in the macOS part fails on your Arch desktop too.
+
+Package sources and unit scopes exist where their tool does: `pacman` and `aur` on arch,
+`apt` on debian, `dnf` on fedora, `zypper` on opensuse, `brew` and `cask` on macos,
+`flatpak` on the Linux ones; `[units] system`/`user` (systemd) on Linux,
+`daemon`/`agent` (launchd, files in `units/daemon/`, `units/agent/`) on macos. A
+top-level key applies on every platform that has it, so a module can list each
+platform's package side by side:
+
+```toml
+description = "Terminal emulator"
+platforms = ["arch", "debian", "macos"]   # optional: skipped elsewhere (default: everywhere)
+
+[packages]
+pacman = ["kitty"]                        # arch
+cask = ["kitty"]                          # macos
+
+[files]
+track = ["~/.config/kitty"]               # everywhere
+
+[platform.debian]                         # added on debian only
+packages.flatpak = ["net.kovidgoyal.kitty"]
+steps.system = { script = "debian.sh" }
+```
+
+A `[platform.<name>]` block takes the same keys as the top level (`packages.*`,
+`files.track`, `files.generated`, `units.*`, `steps.*`, `requires`, `after`), added to
+it on that platform. Write one header per platform with dotted keys under it, as above:
+TOML does not allow the same table twice. A block can only add: anything that is not for
+every platform belongs in the blocks. A step phase is set either at the top level or in a
+block, not both; a shared script can branch on `$DOMUS_PLATFORM`.
+
+`plan` lists the modules skipped on this platform (`other platforms: iterm`), and
+`domus why` shows every platform, tagging what comes from a block
+(`kitty (apt) [debian]`). Two modules may track the same file if they never run on the
+same platform.
+
 Phases run in order: prepare steps → packages (pacman, AUR helper build if needed, AUR,
 flatpak) → files → system steps → units (daemon-reload and restarts for changed unit
 files, then enables) → session steps.

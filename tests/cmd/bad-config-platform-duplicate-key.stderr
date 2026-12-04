@@ -1,0 +1,7 @@
+error: invalid [CWD]/cfg/modules/kitty/module.toml: TOML parse error at line 6, column 11
+  |
+6 | [platform.debian]
+  |           ^^^^^^
+duplicate key
+hint: write one [platform.<name>] header per platform, with dotted keys under it (packages.flatpak = [...], steps.system = "...")
+

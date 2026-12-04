@@ -1,0 +1,6 @@
+# Ubuntu is detected as debian, which has no backends yet.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

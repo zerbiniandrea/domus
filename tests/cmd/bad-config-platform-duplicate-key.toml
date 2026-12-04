@@ -1,0 +1,6 @@
+# A platform table defined twice: TOML forbids it, the error gets a hint.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

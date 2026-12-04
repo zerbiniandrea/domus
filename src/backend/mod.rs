@@ -1,4 +1,4 @@
-//! Package backends, the unit backend and the step runner (see `DESIGN.md`, "Packages",
+//! Package backends, the unit backends and the step runner (see `DESIGN.md`, "Packages",
 //! "Units", "Steps").
 //!
 //! Every external program goes through a [`CommandRunner`], so tests can swap the real
@@ -19,4 +19,4 @@ pub use runner::{
     Cmd, CmdOutput, CmdStatus, CommandRunner, FakeRunner, Invocation, ProcessRunner, Reply,
 };
 pub use steps::{StepContext, StepOutcome, run_step};
-pub use units::{Systemctl, UnitBackend};
+pub use units::{Systemctl, Systemd, UnitBackend, UnitNaming, naming, unit_backend};

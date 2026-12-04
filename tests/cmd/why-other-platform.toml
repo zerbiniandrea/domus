@@ -1,0 +1,7 @@
+# `why` on a module that does not run on this platform.
+args = "--root root why iterm"
+status.code = 0
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.base = "../fixtures/platforms"
+fs.sandbox = true

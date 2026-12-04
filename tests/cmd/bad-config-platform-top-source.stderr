@@ -1,0 +1,1 @@
+error: [CWD]/cfg/modules/kitty/module.toml: `packages.cask`: cask is on macos only, none of platforms = ["arch"]: it would never apply

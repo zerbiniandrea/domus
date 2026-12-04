@@ -17,7 +17,71 @@ impl fmt::Display for ModuleName {
     }
 }
 
-/// Where a package comes from.
+/// An operating system family domus knows. Detected, never configured (see
+/// [`crate::platform::detect`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Arch,
+    Debian,
+    Fedora,
+    Opensuse,
+    Macos,
+}
+
+impl Platform {
+    pub const ALL: [Self; 5] = [
+        Self::Arch,
+        Self::Debian,
+        Self::Fedora,
+        Self::Opensuse,
+        Self::Macos,
+    ];
+
+    /// The name used in `platforms`, `[platform.<name>]` and messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Arch => "arch",
+            Self::Debian => "debian",
+            Self::Fedora => "fedora",
+            Self::Opensuse => "opensuse",
+            Self::Macos => "macos",
+        }
+    }
+
+    /// The package sources that exist here.
+    pub fn sources(self) -> Vec<Source> {
+        Source::ALL
+            .into_iter()
+            .filter(|s| s.platforms().contains(&self))
+            .collect()
+    }
+
+    /// The unit scopes that exist here.
+    pub fn scopes(self) -> Vec<UnitScope> {
+        UnitScope::ALL
+            .into_iter()
+            .filter(|s| s.platforms().contains(&self))
+            .collect()
+    }
+}
+
+impl fmt::Display for Platform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The Linux platforms: those with systemd and flatpak.
+const LINUX: &[Platform] = &[
+    Platform::Arch,
+    Platform::Debian,
+    Platform::Fedora,
+    Platform::Opensuse,
+];
+
+/// Where a package comes from. The order is the install order within the packages phase:
+/// the platform's own manager first, then AUR, then flatpak.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
 )]
@@ -25,14 +89,49 @@ impl fmt::Display for ModuleName {
 pub enum Source {
     #[default]
     Pacman,
+    Apt,
+    Dnf,
+    Zypper,
+    Brew,
+    Cask,
     Aur,
     Flatpak,
+}
+
+impl Source {
+    pub const ALL: [Self; 8] = [
+        Self::Pacman,
+        Self::Apt,
+        Self::Dnf,
+        Self::Zypper,
+        Self::Brew,
+        Self::Cask,
+        Self::Aur,
+        Self::Flatpak,
+    ];
+
+    /// The platforms this source exists on.
+    pub fn platforms(self) -> &'static [Platform] {
+        match self {
+            Self::Pacman | Self::Aur => &[Platform::Arch],
+            Self::Apt => &[Platform::Debian],
+            Self::Dnf => &[Platform::Fedora],
+            Self::Zypper => &[Platform::Opensuse],
+            Self::Brew | Self::Cask => &[Platform::Macos],
+            Self::Flatpak => LINUX,
+        }
+    }
 }
 
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Pacman => "pacman",
+            Self::Apt => "apt",
+            Self::Dnf => "dnf",
+            Self::Zypper => "zypper",
+            Self::Brew => "brew",
+            Self::Cask => "cask",
             Self::Aur => "aur",
             Self::Flatpak => "flatpak",
         })
@@ -108,11 +207,13 @@ pub enum Step {
     Script(PathBuf),
 }
 
-/// Systemd scope of a unit.
+/// Scope of a unit: systemd's system and user managers, launchd's daemons and agents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnitScope {
     System,
     User,
+    Daemon,
+    Agent,
 }
 
 /// A unit to enable.
@@ -122,25 +223,35 @@ pub struct UnitSpec {
     pub scope: UnitScope,
 }
 
-/// Name of a module's unit-file folder: `units/user/…` and `units/system/…`.
+/// Name of a module's unit-file folder: `units/user/…`, `units/system/…`, ….
 pub const UNITS_DIR: &str = "units";
 
 impl UnitScope {
-    /// `user` / `system`: the subfolder of `units/` and the word used in messages.
+    pub const ALL: [Self; 4] = [Self::System, Self::User, Self::Daemon, Self::Agent];
+
+    /// `system` / `user` / `daemon` / `agent`: the subfolder of `units/`, the `[units]` key
+    /// and the word used in messages.
     pub fn name(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::User => "user",
+            Self::Daemon => "daemon",
+            Self::Agent => "agent",
         }
     }
 
-    /// Where unit files of this scope live on the target: `~/.config/systemd/user` or
-    /// `/etc/systemd/system`.
-    pub fn unit_dir(self) -> TrackedPath {
+    /// The platforms this scope exists on: systemd's on Linux, launchd's on macOS.
+    pub fn platforms(self) -> &'static [Platform] {
         match self {
-            Self::System => TrackedPath::Root("etc/systemd/system".into()),
-            Self::User => TrackedPath::Home(".config/systemd/user".into()),
+            Self::System | Self::User => LINUX,
+            Self::Daemon | Self::Agent => &[Platform::Macos],
         }
+    }
+
+    /// Where unit files of this scope live on the target (`~/.config/systemd/user`); the
+    /// unit backend decides (see [`crate::backend::UnitNaming::unit_dir`]).
+    pub fn unit_dir(self) -> TrackedPath {
+        crate::backend::naming(self).unit_dir(self)
     }
 }
 
@@ -148,49 +259,6 @@ impl fmt::Display for UnitScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
     }
-}
-
-/// Unit types `apply` restarts (when active) after their files change. Other types
-/// (`.socket`, `.mount`, `.target`, …) only get a `daemon-reload`.
-pub const RESTARTED_UNIT_TYPES: [&str; 3] = ["service", "timer", "path"];
-
-/// Every systemd unit type suffix.
-const UNIT_TYPES: [&str; 11] = [
-    "service",
-    "socket",
-    "device",
-    "mount",
-    "automount",
-    "swap",
-    "target",
-    "path",
-    "timer",
-    "slice",
-    "scope",
-];
-
-/// The type suffix of a unit name (`backup.timer` → `timer`), if it is a known type and the
-/// name before it is non-empty.
-pub fn unit_type(name: &str) -> Option<&str> {
-    let (stem, ty) = name.rsplit_once('.')?;
-    (!stem.is_empty() && UNIT_TYPES.contains(&ty)).then_some(ty)
-}
-
-/// Whether `name` is a template (`backup@.timer`).
-pub fn is_template(name: &str) -> bool {
-    unit_type(name).is_some()
-        && name
-            .rsplit_once('.')
-            .is_some_and(|(stem, _)| stem.ends_with('@'))
-}
-
-/// The template an instance name belongs to (`backup@wow.timer` → `backup@.timer`); `None`
-/// for non-instances and templates themselves.
-pub fn template_of(name: &str) -> Option<String> {
-    let ty = unit_type(name)?;
-    let stem = &name[..name.len() - ty.len() - 1];
-    let (prefix, instance) = stem.split_once('@')?;
-    (!prefix.is_empty() && !instance.is_empty()).then(|| format!("{prefix}@.{ty}"))
 }
 
 /// A file from a module's `units/<scope>/` folder, tracked at the same relative path under
@@ -224,22 +292,94 @@ impl UnitFile {
         format!("{UNITS_DIR}/{}/{}", self.scope.name(), self.rel.display())
     }
 
-    /// The unit this file defines (`backup.timer`) or is a drop-in for
-    /// (`sddm.service.d/override.conf` → `sddm.service`); `None` for anything else.
+    /// The unit this file defines (`backup.timer`) or belongs to
+    /// (`sddm.service.d/override.conf` → `sddm.service`); `None` for anything else. See
+    /// [`crate::backend::UnitNaming::unit_of`].
     pub fn unit(&self) -> Option<String> {
-        let mut parts = self.rel.components();
-        let first = parts.next()?.as_os_str().to_str()?;
-        let rest = parts.count();
-        let name = match rest {
-            0 => first,
-            1 => first.strip_suffix(".d")?,
-            _ => return None,
-        };
-        unit_type(name).map(|_| name.to_owned())
+        crate::backend::naming(self.scope).unit_of(&self.rel)
     }
 }
 
-/// A fully parsed and validated module.
+/// The keys a module can set at its top level and in a `[platform.<name>]` block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Items {
+    pub requires: Vec<ModuleName>,
+    pub after: Vec<ModuleName>,
+    /// In [`Source`] order, then list order.
+    pub packages: Vec<PackageSpec>,
+    pub track: Vec<TrackedPath>,
+    pub generated: Vec<TrackedPath>,
+    /// In [`UnitScope`] order, then list order.
+    pub units: Vec<UnitSpec>,
+    pub steps: BTreeMap<Phase, Step>,
+}
+
+impl Items {
+    /// What applies on `platform`: everything but packages and units of sources and scopes
+    /// that `platform` does not have.
+    #[must_use]
+    pub fn on(&self, platform: Platform) -> Self {
+        Self {
+            packages: self
+                .packages
+                .iter()
+                .filter(|p| p.source.platforms().contains(&platform))
+                .cloned()
+                .collect(),
+            units: self
+                .units
+                .iter()
+                .filter(|u| u.scope.platforms().contains(&platform))
+                .cloned()
+                .collect(),
+            ..self.clone()
+        }
+    }
+}
+
+/// A module as written, on every platform: what `domus why` shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Declared {
+    /// The top-level keys, all sources and scopes included.
+    pub top: Items,
+    /// The `[platform.<name>]` blocks.
+    pub blocks: BTreeMap<Platform, Items>,
+    /// Every file in the module's `units/` folder, all scopes included, sorted.
+    pub unit_files: Vec<UnitFile>,
+}
+
+impl Declared {
+    /// The effective items on `platform`: the top level (what applies there), then the
+    /// platform's block.
+    pub fn effective(&self, platform: Platform) -> Items {
+        let mut items = self.top.on(platform);
+        if let Some(block) = self.blocks.get(&platform) {
+            items.requires.extend(block.requires.iter().cloned());
+            items.after.extend(block.after.iter().cloned());
+            items.packages.extend(block.packages.iter().cloned());
+            items.track.extend(block.track.iter().cloned());
+            items.generated.extend(block.generated.iter().cloned());
+            items.units.extend(block.units.iter().cloned());
+            items
+                .steps
+                .extend(block.steps.iter().map(|(p, s)| (*p, s.clone())));
+        }
+        items
+    }
+
+    /// The unit files tracked on `platform`: those of the scopes it has.
+    pub fn unit_files_on(&self, platform: Platform) -> Vec<UnitFile> {
+        self.unit_files
+            .iter()
+            .filter(|f| f.scope.platforms().contains(&platform))
+            .cloned()
+            .collect()
+    }
+}
+
+/// A fully parsed and validated module. The flat resource fields are the *effective* ones
+/// for the platform of the [`Config`] it was loaded for; [`Module::declared`] keeps every
+/// platform's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
     pub name: ModuleName,
@@ -249,13 +389,18 @@ pub struct Module {
     pub description: String,
     /// `disabled = true` in module.toml: the module is not applied.
     pub disabled: bool,
+    /// `platforms` in module.toml: the module is applied only there. `None`: everywhere.
+    pub platforms: Option<Vec<Platform>>,
+    /// The module as written, for every platform.
+    pub declared: Declared,
     pub requires: Vec<ModuleName>,
     pub after: Vec<ModuleName>,
     pub packages: Vec<PackageSpec>,
     pub track: Vec<TrackedPath>,
     pub generated: Vec<TrackedPath>,
     pub units: Vec<UnitSpec>,
-    /// Files found in the module's `units/` folder, sorted; tracked like `track` files.
+    /// Files found in the module's `units/` folder for the scopes of the platform, sorted;
+    /// tracked like `track` files.
     pub unit_files: Vec<UnitFile>,
     /// Only `Prepare`, `System` and `Session` are valid keys.
     pub steps: BTreeMap<Phase, Step>,
@@ -275,6 +420,8 @@ pub struct Config {
     /// Absolute path of the config directory.
     pub dir: PathBuf,
     pub profile: Profile,
+    /// The platform the modules' effective fields are for: the detected one.
+    pub platform: Platform,
     pub modules: BTreeMap<ModuleName, Module>,
 }
 
@@ -282,6 +429,18 @@ impl Module {
     /// The unit file tracked at `tracked`, if `tracked` is one of this module's.
     pub fn unit_file(&self, tracked: &TrackedPath) -> Option<&UnitFile> {
         self.unit_files.iter().find(|u| u.tracked() == *tracked)
+    }
+
+    /// Whether `platforms` (unset: every platform) includes `platform`.
+    pub fn runs_on(&self, platform: Platform) -> bool {
+        self.platforms
+            .as_ref()
+            .is_none_or(|list| list.contains(&platform))
+    }
+
+    /// The platforms the module runs on, in [`Platform::ALL`] order.
+    pub fn targets(&self) -> impl Iterator<Item = Platform> + '_ {
+        Platform::ALL.into_iter().filter(|p| self.runs_on(*p))
     }
 }
 
@@ -291,11 +450,27 @@ impl Config {
         self.modules.get(name).is_some_and(|m| m.disabled)
     }
 
+    /// Whether module `name` exists, is not disabled and runs on this platform.
+    pub fn is_applied(&self, name: &ModuleName) -> bool {
+        self.modules
+            .get(name)
+            .is_some_and(|m| !m.disabled && m.runs_on(self.platform))
+    }
+
     /// The disabled modules, by name.
     pub fn disabled(&self) -> impl Iterator<Item = &ModuleName> {
         self.modules
             .values()
             .filter(|m| m.disabled)
+            .map(|m| &m.name)
+    }
+
+    /// The modules skipped because `platforms` leaves this platform out (disabled ones
+    /// excluded: they are listed as disabled), by name.
+    pub fn other_platforms(&self) -> impl Iterator<Item = &ModuleName> {
+        self.modules
+            .values()
+            .filter(|m| !m.disabled && !m.runs_on(self.platform))
             .map(|m| &m.name)
     }
 }
@@ -328,23 +503,6 @@ mod tests {
     }
 
     #[test]
-    fn unit_names() {
-        assert_eq!(unit_type("backup.timer"), Some("timer"));
-        assert_eq!(unit_type(".timer"), None);
-        assert_eq!(unit_type("notes.txt"), None);
-        assert!(is_template("backup@.timer"));
-        assert!(!is_template("backup@x.timer"));
-        assert!(!is_template("backup.timer"));
-        assert_eq!(
-            template_of("backup@wow.timer").as_deref(),
-            Some("backup@.timer")
-        );
-        assert_eq!(template_of("backup@.timer"), None);
-        assert_eq!(template_of("backup.timer"), None);
-        assert_eq!(template_of("@x.timer"), None);
-    }
-
-    #[test]
     fn unit_file_paths_and_units() {
         let u = unit_file(UnitScope::User, "backup@.timer");
         assert_eq!(
@@ -364,14 +522,6 @@ mod tests {
         );
         assert_eq!(d.unit().as_deref(), Some("sddm.service"));
         assert_eq!(d.shown(), "units/system/sddm.service.d/override.conf");
-
-        for other in [
-            "service.d/all.conf",
-            "scripts/run.sh",
-            "a.service.d/x/y.conf",
-            "README",
-        ] {
-            assert_eq!(unit_file(UnitScope::User, other).unit(), None, "{other}");
-        }
+        assert_eq!(unit_file(UnitScope::User, "README").unit(), None);
     }
 }

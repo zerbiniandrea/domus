@@ -9,11 +9,11 @@ use std::io::Write;
 use anyhow::{Context as _, Result, bail};
 
 use crate::backend::{
-    CommandRunner, StepContext, StepOutcome, Systemctl, UnitBackend, bootstrap_aur_helper,
-    package_backend, run_step,
+    CommandRunner, StepContext, StepOutcome, bootstrap_aur_helper, naming, package_backend,
+    run_step, unit_backend,
 };
 use crate::files::{Privileged, Side, State, write_live};
-use crate::model::{Config, Source, Target, is_template};
+use crate::model::{Config, Source, Target};
 use crate::plan::{AurBootstrap, FileAction, PackagePlan, Plan, ReloadPlan, StepPlan, UnitAction};
 
 /// What [`execute`] needs besides the plan and the state.
@@ -198,6 +198,7 @@ impl Run<'_, '_> {
             runner: self.ctx.runner,
             target: self.ctx.target,
             config_dir: &self.ctx.config.dir,
+            platform: self.ctx.config.platform,
             wayland_display: self.ctx.wayland_display.clone(),
         };
         for s in steps {
@@ -226,9 +227,8 @@ impl Run<'_, '_> {
     }
 
     fn units(&mut self, plan: &Plan) -> Result<()> {
-        let backend = Systemctl::new(self.ctx.runner, self.ctx.target);
         for r in &plan.reloads {
-            self.reload(&backend, r)?;
+            self.reload(r)?;
         }
         for u in &plan.units {
             if u.action != UnitAction::Enable {
@@ -239,7 +239,7 @@ impl Run<'_, '_> {
                 "==> enabling {scope} unit {} ({})",
                 u.unit.name, u.module
             ))?;
-            backend
+            unit_backend(scope, self.ctx.runner, self.ctx.target)
                 .enable(&u.unit)
                 .with_context(|| format!("cannot enable {scope} unit `{}`", u.unit.name))?;
             self.applied.units += 1;
@@ -247,22 +247,25 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// `daemon-reload` of one manager, then `try-restart` of each affected unit that is
-    /// active (for a template: each active instance).
-    fn reload(&mut self, backend: &Systemctl<'_>, r: &ReloadPlan) -> Result<()> {
+    /// Reload of one manager (`daemon-reload`), then a restart (`try-restart`) of each
+    /// affected unit that is active (for a template: each active instance).
+    fn reload(&mut self, r: &ReloadPlan) -> Result<()> {
         let scope = r.scope;
+        let naming = naming(scope);
+        let reload = naming.reload_name();
         if let Some(reason) = &r.skip {
             self.say(format_args!(
-                "==> skipping daemon-reload of {scope} units: {reason}"
+                "==> skipping {reload} of {scope} units: {reason}"
             ))?;
             return Ok(());
         }
-        self.say(format_args!("==> reloading {scope} units (daemon-reload)"))?;
+        self.say(format_args!("==> reloading {scope} units ({reload})"))?;
+        let backend = unit_backend(scope, self.ctx.runner, self.ctx.target);
         backend
-            .daemon_reload(scope)
+            .reload(scope)
             .with_context(|| format!("cannot reload {scope} units"))?;
         for unit in &r.restarts {
-            let active = if is_template(unit) {
+            let active = if naming.is_template(unit) {
                 backend
                     .active_instances(scope, unit)
                     .with_context(|| format!("cannot list instances of {scope} unit `{unit}`"))?
@@ -277,7 +280,7 @@ impl Run<'_, '_> {
             for name in active {
                 self.say(format_args!("==> restarting {scope} unit {name}"))?;
                 backend
-                    .try_restart(scope, &name)
+                    .restart(scope, &name)
                     .with_context(|| format!("cannot restart {scope} unit `{name}`"))?;
                 self.applied.restarts += 1;
             }

@@ -41,7 +41,8 @@ fn fmt_path(path: &[ModuleName]) -> String {
 
 /// Compute the enabled modules in execution order.
 ///
-/// Every module is enabled except those with `disabled = true`. A module's
+/// Every module is enabled except those with `disabled = true` and those whose `platforms`
+/// leave out the config's platform. A module's
 /// `requires` enables nothing: each entry must exist (checked for every module) and be
 /// enabled (checked for enabled modules). The order is a topological sort where each module comes after everything it
 /// `requires` and every *enabled* module it lists in `after`; ties are broken by name.
@@ -99,7 +100,8 @@ pub fn resolve(config: &Config) -> Result<Vec<ModuleName>, GraphError> {
     }
 }
 
-/// Every module without `disabled = true`, after checking that their `requires` hold.
+/// Every module without `disabled = true` that runs on the config's platform, after
+/// checking that their `requires` hold.
 fn enabled_set(config: &Config) -> Result<BTreeSet<&ModuleName>, GraphError> {
     for module in config.modules.values() {
         for dep in &module.requires {
@@ -125,7 +127,7 @@ fn enabled_set(config: &Config) -> Result<BTreeSet<&ModuleName>, GraphError> {
     Ok(config
         .modules
         .keys()
-        .filter(|name| !config.is_disabled(name))
+        .filter(|name| config.is_applied(name))
         .collect())
 }
 
@@ -183,6 +185,7 @@ mod tests {
         Config {
             dir: PathBuf::from("/config"),
             profile: Profile::default(),
+            platform: crate::model::Platform::Arch,
             modules: modules
                 .iter()
                 .map(|(n, requires, after)| {
@@ -198,6 +201,8 @@ mod tests {
                         units: Vec::new(),
                         unit_files: Vec::new(),
                         disabled: disabled.contains(n),
+                        platforms: None,
+                        declared: crate::model::Declared::default(),
                         steps: BTreeMap::new(),
                     };
                     (name(n), module)

@@ -18,6 +18,11 @@ Users:
 - `tests/cmd/*.toml` (trycmd): a case can use a fixture as its sandbox template with
   `fs.base = "../fixtures/<name>"`. trycmd copies modes as checked out.
 
+Every target root has `root/etc/os-release` with `ID=arch`: domus detects the platform
+from it before anything else, and stops when it is missing or not arch. `Env::new()` in
+`tests/cli.rs` and `tests/adopt.rs` writes it too, and so must each `tests/cmd/<case>.in/`
+with a root (the `platform-*` cases change or omit it on purpose).
+
 Fixtures:
 
 - `standard/` — module `kitty` tracks `~/.config/kitty`, module `base` tracks
@@ -26,5 +31,8 @@ Fixtures:
   (`disabled = true`), `desktop/kitty` and `desktop/hyprland`, with shared
   packages (`git`, `kitty`), `requires`, `after`, units and steps. Never planned or
   applied: it declares packages.
+- `platforms/` — module `kitty` (`platforms = ["arch", "debian", "macos"]`, a `cask`
+  package, `[platform.arch]` and `[platform.debian]` blocks) and module `iterm`
+  (`platforms = ["macos"]`). Plannable on arch: no arch packages or units.
 
 Only `cfg/` is ever passed to domus, so this README is never seen by module discovery.

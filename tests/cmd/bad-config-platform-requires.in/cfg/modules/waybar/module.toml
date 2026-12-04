@@ -1,0 +1,3 @@
+description = "Bar"
+platforms = ["arch", "macos"]
+requires = ["hyprland"]

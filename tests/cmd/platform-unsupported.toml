@@ -1,0 +1,6 @@
+# Artix names arch in ID_LIKE but has no systemd: rejected.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

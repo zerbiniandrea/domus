@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use anyhow::{Context as _, Result};
 
 use crate::backend::{
-    CommandRunner, StepContext, Systemctl, UnitBackend, desired_packages, package_backend,
+    CommandRunner, StepContext, desired_packages, naming, package_backend, unit_backend,
 };
 use crate::files::{
     ConflictReason, ExpandWarning, FileContent, FileEntry, FileHash, Inspection, Privileged, State,
@@ -20,10 +20,7 @@ use crate::files::{
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::model::{
-    Config, Module, ModuleName, Phase, RESTARTED_UNIT_TYPES, Source, Step, Target, UnitScope,
-    UnitSpec, unit_type,
-};
+use crate::model::{Config, Module, ModuleName, Phase, Source, Step, Target, UnitScope, UnitSpec};
 
 /// Everything [`build`] needs.
 #[derive(Clone)]
@@ -73,6 +70,9 @@ pub struct Plan {
     /// Modules with `disabled = true`, by name: not applied, listed so they are not
     /// forgotten.
     pub disabled: Vec<ModuleName>,
+    /// Enabled modules whose `platforms` leave this platform out, by name: not applied,
+    /// listed like the disabled ones.
+    pub other_platforms: Vec<ModuleName>,
 }
 
 /// Missing packages from one source.
@@ -163,8 +163,9 @@ pub struct UnitPlan {
     pub action: UnitAction,
 }
 
-/// A `daemon-reload` of one systemd manager because the files phase writes unit files of
-/// its scope, followed by restarts of the affected units that are active.
+/// A reload of one service manager (`daemon-reload` for systemd) because the files phase
+/// writes unit files of its scope, followed by restarts of the affected units that are
+/// active.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReloadPlan {
     /// Which manager.
@@ -302,7 +303,13 @@ fn package_skip_reason(source: Source, target: &Target) -> Option<String> {
         return None;
     }
     let what = match source {
-        Source::Pacman => return None,
+        // No backend yet for the others: their `--root` behaviour comes with it.
+        Source::Pacman
+        | Source::Apt
+        | Source::Dnf
+        | Source::Zypper
+        | Source::Brew
+        | Source::Cask => return None,
         Source::Aur => "AUR installs need the live system",
         Source::Flatpak => "flatpak is not supported",
     };
@@ -318,11 +325,12 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         runner: input.runner,
         target: input.target,
         config_dir: &input.config.dir,
+        platform: input.config.platform,
         wayland_display: input.wayland_display.clone(),
     };
     let packages = plan_packages(&modules, input)?;
     let aur_bootstrap = plan_aur_bootstrap(&packages, input)?;
-    let reloads = plan_reloads(&modules, &files, input.target);
+    let reloads = plan_reloads(&modules, &files, input);
     Ok(Plan {
         prepare: plan_steps(&modules, Phase::Prepare, input.target, &step_ctx),
         packages,
@@ -334,6 +342,7 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         units: plan_units(&modules, input)?,
         session: plan_steps(&modules, Phase::Session, input.target, &step_ctx),
         disabled: input.config.disabled().cloned().collect(),
+        other_platforms: input.config.other_platforms().cloned().collect(),
     })
 }
 
@@ -492,8 +501,7 @@ fn plan_steps(
 }
 
 /// One [`ReloadPlan`] per scope with unit files to write.
-fn plan_reloads(modules: &[&Module], files: &[FilePlan], target: &Target) -> Vec<ReloadPlan> {
-    let skip = Systemctl::reload_skip_reason_for(target);
+fn plan_reloads(modules: &[&Module], files: &[FilePlan], input: &PlanInput<'_>) -> Vec<ReloadPlan> {
     let mut by_scope: BTreeMap<UnitScope, ReloadPlan> = BTreeMap::new();
     for f in files {
         if !matches!(f.action, FileAction::Write { .. }) {
@@ -513,14 +521,14 @@ fn plan_reloads(modules: &[&Module], files: &[FilePlan], target: &Target) -> Vec
                 files: Vec::new(),
                 restarts: Vec::new(),
                 not_restarted: Vec::new(),
-                skip: skip.clone(),
+                skip: unit_backend(unit_file.scope, input.runner, input.target)
+                    .reload_skip_reason(unit_file.scope),
             });
         reload.files.push(unit_file.rel.clone());
         let Some(unit) = unit_file.unit() else {
             continue;
         };
-        let restarted = unit_type(&unit).is_some_and(|t| RESTARTED_UNIT_TYPES.contains(&t));
-        let list = if restarted {
+        let list = if naming(unit_file.scope).is_restarted(&unit) {
             &mut reload.restarts
         } else {
             &mut reload.not_restarted
@@ -533,7 +541,6 @@ fn plan_reloads(modules: &[&Module], files: &[FilePlan], target: &Target) -> Vec
 }
 
 fn plan_units(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<UnitPlan>> {
-    let backend = Systemctl::new(input.runner, input.target);
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for module in modules {
@@ -541,6 +548,7 @@ fn plan_units(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<UnitPlan
             if !seen.insert(unit.clone()) {
                 continue;
             }
+            let backend = unit_backend(unit.scope, input.runner, input.target);
             let action = if let Some(reason) = backend.skip_reason(unit) {
                 UnitAction::Skip { reason }
             } else if backend
@@ -630,6 +638,7 @@ pub(crate) mod testutil {
             let config = Config {
                 dir: tmp.path().join("cfg"),
                 profile: Profile::default(),
+                platform: crate::model::Platform::Arch,
                 modules: BTreeMap::new(),
             };
             Self { tmp, config }
@@ -663,6 +672,8 @@ pub(crate) mod testutil {
                 units: Vec::new(),
                 unit_files: Vec::new(),
                 disabled: false,
+                platforms: None,
+                declared: crate::model::Declared::default(),
                 steps: BTreeMap::new(),
             })
         }
@@ -1054,6 +1065,7 @@ mod tests {
             runner: &runner,
             target,
             config_dir: &dir,
+            platform: crate::model::Platform::Arch,
             wayland_display: display.map(Into::into),
         };
         let root = w.target();

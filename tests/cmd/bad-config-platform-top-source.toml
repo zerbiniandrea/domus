@@ -1,0 +1,6 @@
+# A top-level source that none of the module's platforms has.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

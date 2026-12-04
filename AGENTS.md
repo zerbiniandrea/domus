@@ -20,10 +20,12 @@ affected, update it too.
 | Path | Responsibility |
 |---|---|
 | `src/model.rs` | Shared types (the contract between modules). |
-| `src/config/` | Parse/validate `domus.toml` and `module.toml`, discover modules (`raw.rs` serde shapes, `validate.rs` rules, tests in `tests.rs`). |
+| `src/config/` | Parse/validate `domus.toml` and `module.toml` for every platform, discover modules, build the effective modules for the current one (`raw.rs` serde shapes, `validate.rs` rules, tests in `tests.rs`). |
+| `src/platform.rs` | Detect the platform (`<root>/etc/os-release`, or macOS). |
 | `src/graph.rs` | Enabled set and order. |
 | `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification (`sync.rs`), file ops, sudo access (`privileged.rs`), symlink adoption (`adopt.rs`). |
 | `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`), real impls and fakes. |
+| `src/backend/units/` | Everything service-manager specific, picked per scope: `UnitNaming` (unit dirs, which unit a file belongs to, templates, restarted types) and `UnitBackend` (enable, reload, restart); systemd in `systemd.rs`. |
 | `src/plan.rs` | Build the plan: pure data (`Plan`, per-phase items, `Summary`). |
 | `src/apply.rs` | Execute a plan, record and save the state. |
 | `src/cli/` | clap CLI, wiring and exit codes (`mod.rs`), rendering (`render.rs`), `fetch`, `adopt`, `why`. |

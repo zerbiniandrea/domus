@@ -1,0 +1,7 @@
+# On arch: kitty's top level plus its [platform.arch] block; iterm (macos only) is listed as skipped.
+args = "--root root plan"
+status.code = 2
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.base = "../fixtures/platforms"
+fs.sandbox = true

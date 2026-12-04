@@ -1,0 +1,7 @@
+description = "Terminal"
+
+[steps]
+system = "echo all"
+
+[platform.debian]
+steps.system = "echo debian"

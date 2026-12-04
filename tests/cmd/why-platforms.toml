@@ -1,0 +1,7 @@
+# `why` shows every platform: `platforms` and the [platform] tags.
+args = "--root root why kitty"
+status.code = 0
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.base = "../fixtures/platforms"
+fs.sandbox = true

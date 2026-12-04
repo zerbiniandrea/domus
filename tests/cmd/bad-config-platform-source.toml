@@ -1,0 +1,6 @@
+# A source in a platform block that the platform does not have.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

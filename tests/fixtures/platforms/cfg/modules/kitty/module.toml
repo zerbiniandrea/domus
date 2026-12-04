@@ -1,0 +1,16 @@
+description = "Terminal, on every desktop"
+platforms = ["arch", "debian", "macos"]
+
+[packages]
+cask = ["kitty"]
+
+[files]
+track = ["~/.config/kitty"]
+
+[platform.arch]
+files.track = ["~/.config/environment.d/kitty.conf"]
+
+[platform.debian]
+packages.apt = ["kitty"]
+packages.flatpak = ["net.kovidgoyal.kitty"]
+steps.system = { script = "debian.sh" }

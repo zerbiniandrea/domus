@@ -1,0 +1,6 @@
+# A platform block for a platform outside `platforms` would never apply.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+env.add.DOMUS_CONFIG = "cfg"
+fs.sandbox = true

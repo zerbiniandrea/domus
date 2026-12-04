@@ -1,8 +1,8 @@
 //! domus: declarative system and dotfiles manager for a single Arch Linux machine.
 //!
 //! See `DESIGN.md` for the model; `model` holds the shared types. The flow of a run:
-//! [`config::load`] → [`graph::resolve`] → [`plan::build`] → render ([`cli`]) →
-//! [`apply::execute`].
+//! [`platform::detect`] → [`config::load`] → [`graph::resolve`] → [`plan::build`] →
+//! render ([`cli`]) → [`apply::execute`].
 
 pub mod apply;
 pub mod backend;
@@ -12,3 +12,4 @@ pub mod files;
 pub mod graph;
 pub mod model;
 pub mod plan;
+pub mod platform;

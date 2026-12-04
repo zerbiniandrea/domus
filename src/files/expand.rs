@@ -431,6 +431,8 @@ mod tests {
             units: Vec::new(),
             unit_files: Vec::new(),
             disabled: false,
+            platforms: None,
+            declared: crate::model::Declared::default(),
             steps: BTreeMap::new(),
         }
     }

@@ -4,8 +4,9 @@
 use std::fmt::Write as _;
 
 use crate::apply::Applied;
+use crate::backend::naming;
 use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
-use crate::model::{RESTARTED_UNIT_TYPES, Source, Step, is_template};
+use crate::model::{Source, Step};
 use crate::plan::{
     FileAction, FilePlan, PackagePlan, Plan, ReloadPlan, StepPlan, Summary, UnitAction,
 };
@@ -174,10 +175,15 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
     if !o.buf.is_empty() {
         o.line("");
     }
-    if !plan.disabled.is_empty() {
-        let text = format!("disabled: {}", join_display(plan.disabled.iter()));
-        let text = o.paint(Paint::Dim, &text);
-        o.line(&text);
+    for (what, names) in [
+        ("disabled", &plan.disabled),
+        ("other platforms", &plan.other_platforms),
+    ] {
+        if !names.is_empty() {
+            let text = format!("{what}: {}", join_display(names.iter()));
+            let text = o.paint(Paint::Dim, &text);
+            o.line(&text);
+        }
     }
     let text = summary_line(&summary);
     o.line(&text);
@@ -199,23 +205,25 @@ fn package_item(o: &mut Out, p: &PackagePlan) {
 /// `daemon-reload (user): a.timer, b.service changed`, then one line per restart.
 fn reload_items(o: &mut Out, r: &ReloadPlan) {
     let scope = r.scope;
+    let naming = naming(scope);
+    let (reload, restart) = (naming.reload_name(), naming.restart_name());
     let files = join_display(r.files.iter().map(|f| f.display()));
-    let what = format!("daemon-reload ({scope}): {files} changed");
+    let what = format!("{reload} ({scope}): {files} changed");
     if let Some(reason) = &r.skip {
         o.item("-", Paint::Dim, &format!("{what} (skipped: {reason})"));
         return;
     }
     o.item("~", Paint::Cyan, &what);
     for unit in &r.restarts {
-        let text = if is_template(unit) {
-            format!("try-restart active instances of {unit} ({scope})")
+        let text = if naming.is_template(unit) {
+            format!("{restart} active instances of {unit} ({scope})")
         } else {
-            format!("try-restart {unit} ({scope}) if active")
+            format!("{restart} {unit} ({scope}) if active")
         };
         o.item("~", Paint::Cyan, &text);
     }
     if !r.not_restarted.is_empty() {
-        let types = join_display(RESTARTED_UNIT_TYPES.iter().map(|t| format!(".{t}")));
+        let types = join_display(naming.restarted_types().iter().map(|t| format!(".{t}")));
         let units = join_display(r.not_restarted.iter());
         o.item(
             "!",
@@ -534,6 +542,36 @@ mod tests {
         };
         assert!(
             plan(&p, colored).starts_with("\x1b[2mdisabled: alacritty, niri\x1b[0m\n"),
+            "{:?}",
+            plan(&p, colored)
+        );
+    }
+
+    #[test]
+    fn other_platforms_line() {
+        let mut p = Plan {
+            other_platforms: vec![
+                crate::model::ModuleName("hyprland".into()),
+                crate::model::ModuleName("sddm".into()),
+            ],
+            ..Plan::default()
+        };
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        other platforms: hyprland, sddm
+        Nothing to do.
+        ");
+        p.disabled = vec![crate::model::ModuleName("niri".into())];
+        insta::assert_snapshot!(plan(&p, RenderOptions::default()), @r"
+        disabled: niri
+        other platforms: hyprland, sddm
+        Nothing to do.
+        ");
+        let colored = RenderOptions {
+            color: true,
+            diff: false,
+        };
+        assert!(
+            plan(&p, colored).contains("\x1b[2mother platforms: hyprland, sddm\x1b[0m\n"),
             "{:?}",
             plan(&p, colored)
         );
