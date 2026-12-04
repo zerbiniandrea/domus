@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center">Your Linux or macOS system, declared in modules.</p>
+<p align="center">Your machines, declared in modules.</p>
 
 ---
 
@@ -17,6 +17,8 @@ what it needs. `domus apply` makes the machine match: packages, config files, se
 - **Real files, synced both ways.** Tracked files are copied, not symlinked. Edit the live
   file or the repo copy; a 3-way comparison finds which side changed and never silently
   overwrites a conflict.
+- **One repo, every machine.** Arch desktop, Ubuntu laptop, Mac: `[platform.debian]` /
+  `[platform.macos]` blocks add what differs, and domus detects where it runs.
 - **Plan first.** `domus plan` shows exactly what `apply` would do, with diffs.
 - **Packages from pacman, apt, dnf, zypper, Flatpak and Homebrew**, and on Arch from the
   AUR with the helper you choose.
@@ -55,8 +57,26 @@ pacman = ["kitty"]
 track = ["~/.config/kitty"]
 ```
 
-Modules can also enable systemd units, ship their own unit files, require other
-modules and run shell steps. See the [reference](docs/reference.md).
+The same module on several machines: top-level sources apply where they exist, and a
+`[platform.<name>]` block adds what only one platform needs.
+
+```toml
+description = "Terminal emulator"
+
+[packages]
+pacman = ["kitty"]                  # Arch
+cask = ["kitty"]                    # macOS
+
+[files]
+track = ["~/.config/kitty"]
+
+[platform.debian]
+packages.flatpak = ["net.kovidgoyal.kitty"]
+```
+
+Modules can also enable services (systemd units, launchd jobs), ship their own unit
+files, require other modules and run shell steps. See the [reference](docs/reference.md)
+and its [multiple platforms](docs/reference.md#multiple-platforms) section.
 
 ## Use
 
