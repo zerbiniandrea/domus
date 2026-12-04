@@ -309,7 +309,7 @@ mod tests {
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{FileContent, read_live};
     use crate::model::{
-        ModuleName, PackageSpec, Phase, Platform, Source, TrackedPath, UnitScope, UnitSpec,
+        ModuleName, PackageSpec, Platform, Source, StepPhase, TrackedPath, UnitScope, UnitSpec,
     };
     use crate::plan::testutil::{NoPrivileged, World, launchd_world, step, track_home, unit_file};
     use crate::plan::{PlanInput, build};
@@ -630,10 +630,10 @@ mod tests {
             name: "a.service".into(),
             scope: UnitScope::System,
         });
-        step(a, Phase::System, "echo a-sys");
+        step(a, StepPhase::System, "echo a-sys");
         let b = w.module("b");
-        step(b, Phase::System, "echo b-sys");
-        step(b, Phase::Prepare, "echo b-prep");
+        step(b, StepPhase::System, "echo b-sys");
+        step(b, StepPhase::Prepare, "echo b-prep");
         b.units.push(UnitSpec {
             name: "b.service".into(),
             scope: UnitScope::System,
@@ -867,7 +867,7 @@ mod tests {
     #[test]
     fn skipped_session_step_is_not_run() {
         let mut w = World::new();
-        step(w.module("m"), Phase::Session, "echo hi");
+        step(w.module("m"), StepPhase::Session, "echo hi");
         let runner = FakeRunner::new();
         let o = plan_and_apply(&w, &runner, false);
         assert_eq!(o.result.unwrap().steps, 0);
@@ -880,8 +880,8 @@ mod tests {
         let mut w = World::new();
         let m = w.module("m");
         track_home(m, ".config/x");
-        step(m, Phase::System, "false");
-        step(w.module("n"), Phase::System, "echo never");
+        step(m, StepPhase::System, "false");
+        step(w.module("n"), StepPhase::System, "echo never");
         w.repo("m", ".config/x", "x\n", 0o644);
         let runner = FakeRunner::new().with("bash -euo pipefail -c false", Reply::exit(1, "", ""));
         let o = plan_and_apply(&w, &runner, false);

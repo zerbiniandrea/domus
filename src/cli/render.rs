@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn steps_fold_into_lines_unless_listed() {
-        use crate::model::{ModuleName, Phase};
+        use crate::model::{ModuleName, StepPhase};
         use crate::plan::StepPlan;
         let step = |module: &str, phase, cmd: &str, skip: Option<&str>| StepPlan {
             module: ModuleName(module.into()),
@@ -710,21 +710,21 @@ mod tests {
             skip: skip.map(Into::into),
         };
         let p = Plan {
-            prepare: vec![step("pacman", Phase::Prepare, "sed -i x", None)],
+            prepare: vec![step("pacman", StepPhase::Prepare, "sed -i x", None)],
             system: vec![
-                step("docker", Phase::System, "true", None),
-                step("pacman", Phase::System, "true", None),
+                step("docker", StepPhase::System, "true", None),
+                step("pacman", StepPhase::System, "true", None),
             ],
             session: vec![
                 step(
                     "noctalia",
-                    Phase::Session,
+                    StepPhase::Session,
                     "a\nb",
                     Some("no Wayland session"),
                 ),
                 step(
                     "hyprland",
-                    Phase::Session,
+                    StepPhase::Session,
                     "gsettings set x",
                     Some("no Wayland session"),
                 ),

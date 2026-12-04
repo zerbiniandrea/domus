@@ -13,7 +13,7 @@ use super::raw::{
 };
 use crate::backend::naming;
 use crate::model::{
-    Declared, Items, Module, ModuleName, PackageSpec, Phase, Platform, Profile, Source, Step,
+    Declared, Items, Module, ModuleName, PackageSpec, Platform, Profile, Source, Step, StepPhase,
     TrackedPath, UNITS_DIR, UnitFile, UnitScope, UnitSpec,
 };
 
@@ -129,12 +129,12 @@ impl Ctx<'_> {
         prefix: &str,
         module_dir: &Path,
         raw: RawSteps,
-    ) -> Result<BTreeMap<Phase, Step>, ConfigError> {
+    ) -> Result<BTreeMap<StepPhase, Step>, ConfigError> {
         let mut steps = BTreeMap::new();
         for (phase, step) in [
-            (Phase::Prepare, raw.prepare),
-            (Phase::System, raw.system),
-            (Phase::Session, raw.session),
+            (StepPhase::Prepare, raw.prepare),
+            (StepPhase::System, raw.system),
+            (StepPhase::Session, raw.session),
         ] {
             if let Some(step) = step {
                 let key = format!("{prefix}steps.{phase}");

@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
 
 use crate::model::{
-    Config, Items, Module, ModuleName, Phase, Platform, Profile, Source, TrackedPath, UNITS_DIR,
+    Config, Items, Module, ModuleName, Platform, Profile, Source, StepPhase, TrackedPath, UNITS_DIR,
 };
 
 /// File name of the machine profile, at the config root.
@@ -151,7 +151,7 @@ pub enum ConfigError {
     )]
     StepTwice {
         path: PathBuf,
-        phase: Phase,
+        phase: StepPhase,
         platform: Platform,
     },
     /// A module requires, on a platform it runs on, a module that does not run there.

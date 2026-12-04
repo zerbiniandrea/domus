@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::model::{Module, Phase, Platform, Step, Target};
+use crate::model::{Module, Platform, Step, StepPhase, Target};
 
 use super::error::BackendError;
 use super::runner::{Cmd, CommandRunner};
@@ -28,7 +28,7 @@ impl StepContext<'_> {
     /// Why a step of `phase` would be skipped in this context, if it would. On macOS there
     /// is no display variable to go by: the user running domus on the live system is
     /// taken to be in their session.
-    pub fn skip_reason(&self, phase: Phase) -> Option<String> {
+    pub fn skip_reason(&self, phase: StepPhase) -> Option<String> {
         if self.platform == Platform::Macos {
             return None;
         }
@@ -36,7 +36,7 @@ impl StepContext<'_> {
             .wayland_display
             .as_ref()
             .is_some_and(|display| !display.is_empty());
-        (phase == Phase::Session && !has_session)
+        (phase == StepPhase::Session && !has_session)
             .then(|| "no graphical session (WAYLAND_DISPLAY is not set)".to_owned())
     }
 }
@@ -63,7 +63,7 @@ pub enum StepOutcome {
 /// [`StepContext::skip_reason`]). A non-zero exit is [`BackendError::StepFailed`].
 pub fn run_step(
     module: &Module,
-    phase: Phase,
+    phase: StepPhase,
     step: &Step,
     ctx: &StepContext<'_>,
 ) -> Result<StepOutcome, BackendError> {
@@ -150,7 +150,7 @@ mod tests {
         let module = module(Path::new("/cfg/modules/noctalia"));
         let outcome = run_step(
             &module,
-            Phase::System,
+            StepPhase::System,
             &Step::Inline("sysctl --system".into()),
             &ctx(&fake, &target),
         )
@@ -186,7 +186,7 @@ mod tests {
         let module = module(Path::new("/cfg/modules/noctalia"));
         run_step(
             &module,
-            Phase::Session,
+            StepPhase::Session,
             &Step::Script("session.sh".into()),
             &ctx(&fake, &target),
         )
@@ -207,14 +207,19 @@ mod tests {
                 wayland_display: display,
                 ..ctx(&fake, &target)
             };
-            let outcome =
-                run_step(&module, Phase::Session, &Step::Inline("true".into()), &ctx).unwrap();
+            let outcome = run_step(
+                &module,
+                StepPhase::Session,
+                &Step::Inline("true".into()),
+                &ctx,
+            )
+            .unwrap();
             assert!(
                 matches!(outcome, StepOutcome::Skipped { .. }),
                 "{outcome:?}"
             );
             // System steps don't need a session.
-            assert!(ctx.skip_reason(Phase::System).is_none());
+            assert!(ctx.skip_reason(StepPhase::System).is_none());
         }
         assert_eq!(fake.command_lines(), Vec::<String>::new());
     }
@@ -228,10 +233,10 @@ mod tests {
             wayland_display: None,
             ..ctx(&fake, &target)
         };
-        assert_eq!(ctx.skip_reason(Phase::Session), None);
+        assert_eq!(ctx.skip_reason(StepPhase::Session), None);
         let outcome = run_step(
             &module(Path::new("/m")),
-            Phase::Session,
+            StepPhase::Session,
             &Step::Inline("true".into()),
             &ctx,
         )
@@ -246,7 +251,7 @@ mod tests {
         let fake = FakeRunner::new().with("bash -euo pipefail -c false", Reply::exit(7, "", ""));
         let err = run_step(
             &module(Path::new("/m")),
-            Phase::System,
+            StepPhase::System,
             &Step::Inline("false".into()),
             &ctx(&fake, &target),
         )
@@ -265,15 +270,20 @@ mod tests {
         let ctx = ctx(&ProcessRunner, &target);
         let step = Step::Inline(r#"printf '%s|%s' "$DOMUS_MODULE" "$PWD" > out"#.into());
         assert_eq!(
-            run_step(&module, Phase::System, &step, &ctx).unwrap(),
+            run_step(&module, StepPhase::System, &step, &ctx).unwrap(),
             StepOutcome::Ran
         );
         let written = std::fs::read_to_string(dir.path().join("out")).unwrap();
         let cwd = dir.path().canonicalize().unwrap();
         assert_eq!(written, format!("noctalia|{}", cwd.display()));
 
-        let err =
-            run_step(&module, Phase::System, &Step::Inline("exit 3".into()), &ctx).unwrap_err();
+        let err = run_step(
+            &module,
+            StepPhase::System,
+            &Step::Inline("exit 3".into()),
+            &ctx,
+        )
+        .unwrap_err();
         assert!(
             matches!(&err, BackendError::StepFailed { status, .. } if status.code == Some(3)),
             "{err:?}"
@@ -282,7 +292,7 @@ mod tests {
         assert!(
             run_step(
                 &module,
-                Phase::System,
+                StepPhase::System,
                 &Step::Inline("echo \"$NOPE_UNSET\"".into()),
                 &ctx
             )

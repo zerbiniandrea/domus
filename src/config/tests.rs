@@ -130,11 +130,11 @@ session = { script = "scripts/session.sh" }
         ]
     );
     assert_eq!(
-        m.steps[&Phase::System],
+        m.steps[&StepPhase::System],
         Step::Inline("sysctl --system".into())
     );
     assert_eq!(
-        m.steps[&Phase::Session],
+        m.steps[&StepPhase::Session],
         Step::Script(PathBuf::from("scripts/session.sh"))
     );
 }
@@ -1130,7 +1130,7 @@ fn effective_module_is_top_level_plus_the_platform_block() {
     assert_eq!(shown, ["units/user/kitty.service"]);
     assert_eq!(
         m.steps.keys().copied().collect::<Vec<_>>(),
-        [Phase::Prepare]
+        [StepPhase::Prepare]
     );
     // Everything declared is kept, for `why`.
     assert_eq!(m.declared.top.packages.len(), 3);
@@ -1163,8 +1163,8 @@ fn effective_module_is_top_level_plus_the_platform_block() {
     assert_eq!(
         m.steps,
         BTreeMap::from([
-            (Phase::Prepare, Step::Inline("echo top".into())),
-            (Phase::System, Step::Inline("echo debian".into())),
+            (StepPhase::Prepare, Step::Inline("echo top".into())),
+            (StepPhase::System, Step::Inline("echo debian".into())),
         ])
     );
 

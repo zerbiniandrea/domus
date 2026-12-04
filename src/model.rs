@@ -165,14 +165,14 @@ impl fmt::Display for TrackedPath {
 /// The phases that run steps, in order. Packages, files and units have phases of their own
 /// between them (see docs/src/commands.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Phase {
+pub enum StepPhase {
     /// Steps that must run before package installs (repos, flatpak remotes).
     Prepare,
     System,
     Session,
 }
 
-impl fmt::Display for Phase {
+impl fmt::Display for StepPhase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Prepare => "prepare",
@@ -295,7 +295,7 @@ pub struct Items {
     pub generated: Vec<TrackedPath>,
     /// In [`UnitScope`] order, then list order.
     pub units: Vec<UnitSpec>,
-    pub steps: BTreeMap<Phase, Step>,
+    pub steps: BTreeMap<StepPhase, Step>,
 }
 
 impl Items {
@@ -390,7 +390,7 @@ pub struct Module {
     /// tracked like `track` files.
     pub unit_files: Vec<UnitFile>,
     /// Only `Prepare`, `System` and `Session` are valid keys.
-    pub steps: BTreeMap<Phase, Step>,
+    pub steps: BTreeMap<StepPhase, Step>,
 }
 
 /// The machine profile (`domus.toml`).

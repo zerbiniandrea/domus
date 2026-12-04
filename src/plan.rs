@@ -20,7 +20,9 @@ use crate::files::{
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use crate::model::{Config, Module, ModuleName, Phase, Source, Step, Target, UnitScope, UnitSpec};
+use crate::model::{
+    Config, Module, ModuleName, Source, Step, StepPhase, Target, UnitScope, UnitSpec,
+};
 
 /// Everything [`build`] needs.
 #[derive(Clone)]
@@ -188,7 +190,7 @@ pub struct StepPlan {
     /// The module owning the step.
     pub module: ModuleName,
     /// `System` or `Session`.
-    pub phase: Phase,
+    pub phase: StepPhase,
     /// The hook.
     pub step: Step,
     /// Why it will not run, if it won't.
@@ -333,8 +335,12 @@ impl Plan {
 ///
 /// `session` steps need both the live system (never under `--root`, whatever
 /// `WAYLAND_DISPLAY` says) and a graphical session.
-pub fn step_skip_reason(phase: Phase, target: &Target, ctx: &StepContext<'_>) -> Option<String> {
-    if phase == Phase::Session && !target.is_live_system() {
+pub fn step_skip_reason(
+    phase: StepPhase,
+    target: &Target,
+    ctx: &StepContext<'_>,
+) -> Option<String> {
+    if phase == StepPhase::Session && !target.is_live_system() {
         return Some(format!(
             "target is not the live system (--root {})",
             target.root.display()
@@ -384,16 +390,16 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
     let aur_bootstrap = plan_aur_bootstrap(&packages, input)?;
     let reloads = plan_reloads(&modules, &files, input);
     Ok(Plan {
-        prepare: plan_steps(&modules, Phase::Prepare, input.target, &step_ctx),
+        prepare: plan_steps(&modules, StepPhase::Prepare, input.target, &step_ctx),
         packages,
         aur_bootstrap,
         files,
         file_warnings,
         leftovers,
-        system: plan_steps(&modules, Phase::System, input.target, &step_ctx),
+        system: plan_steps(&modules, StepPhase::System, input.target, &step_ctx),
         reloads,
         units: plan_units(&modules, input)?,
-        session: plan_steps(&modules, Phase::Session, input.target, &step_ctx),
+        session: plan_steps(&modules, StepPhase::Session, input.target, &step_ctx),
         disabled: input.config.disabled().cloned().collect(),
         other_platforms: input.config.other_platforms().cloned().collect(),
         other_machines: input.config.other_machines().cloned().collect(),
@@ -537,7 +543,7 @@ fn file_action(inspection: &Inspection, force: bool) -> FileAction {
 
 fn plan_steps(
     modules: &[&Module],
-    phase: Phase,
+    phase: StepPhase,
     target: &Target,
     ctx: &StepContext<'_>,
 ) -> Vec<StepPlan> {
@@ -641,8 +647,8 @@ pub(crate) mod testutil {
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{EntryKind, FileContent, FilesError, Privileged, Result};
     use crate::model::{
-        Config, Module, ModuleName, Phase, Profile, Step, Target, TrackedPath, UnitFile, UnitScope,
-        UnitSpec,
+        Config, Module, ModuleName, Profile, Step, StepPhase, Target, TrackedPath, UnitFile,
+        UnitScope, UnitSpec,
     };
 
     /// A [`Privileged`] that must never be called (non-`/` roots never escalate).
@@ -809,7 +815,7 @@ pub(crate) mod testutil {
         m.track.push(TrackedPath::Home(rel.into()));
     }
 
-    pub(crate) fn step(m: &mut Module, phase: Phase, cmd: &str) {
+    pub(crate) fn step(m: &mut Module, phase: StepPhase, cmd: &str) {
         m.steps.insert(phase, Step::Inline(cmd.into()));
     }
 
@@ -871,9 +877,9 @@ mod tests {
         for name in ["niri", "alacritty"] {
             let m = w.module(name);
             m.disabled = true;
-            step(m, Phase::System, "true");
+            step(m, StepPhase::System, "true");
         }
-        step(w.module("kitty"), Phase::System, "true");
+        step(w.module("kitty"), StepPhase::System, "true");
         let p = plan(&w);
         let names: Vec<&str> = p.disabled.iter().map(|n| n.0.as_str()).collect();
         assert_eq!(names, ["alacritty", "niri"]);
@@ -1225,12 +1231,12 @@ mod tests {
     #[test]
     fn steps_follow_module_order_per_phase() {
         let mut w = World::new();
-        step(w.module("b"), Phase::System, "b-sys");
-        step(w.module("b"), Phase::Session, "b-ses");
-        step(w.module("a"), Phase::System, "a-sys");
+        step(w.module("b"), StepPhase::System, "b-sys");
+        step(w.module("b"), StepPhase::Session, "b-ses");
+        step(w.module("a"), StepPhase::System, "a-sys");
         let c = w.module("c");
         c.after.push(ModuleName("b".into()));
-        step(c, Phase::System, "c-sys");
+        step(c, StepPhase::System, "c-sys");
         // a before b by name; c after b.
         let p = plan(&w);
         let names: Vec<_> = p.system.iter().map(|s| s.module.0.as_str()).collect();
@@ -1258,21 +1264,21 @@ mod tests {
         let root = w.target();
         let live = live_target(&w);
         // Under --root: skipped even with a Wayland display.
-        let reason = step_skip_reason(Phase::Session, &root, &ctx(Some("wayland-1"), &root));
+        let reason = step_skip_reason(StepPhase::Session, &root, &ctx(Some("wayland-1"), &root));
         assert!(reason.unwrap().contains("not the live system"));
         // Live system without a session: skipped.
-        let reason = step_skip_reason(Phase::Session, &live, &ctx(None, &live));
+        let reason = step_skip_reason(StepPhase::Session, &live, &ctx(None, &live));
         assert!(reason.unwrap().contains("WAYLAND_DISPLAY"));
-        let reason = step_skip_reason(Phase::Session, &live, &ctx(Some(""), &live));
+        let reason = step_skip_reason(StepPhase::Session, &live, &ctx(Some(""), &live));
         assert!(reason.is_some());
         // Live system with a session: runs.
         assert_eq!(
-            step_skip_reason(Phase::Session, &live, &ctx(Some("wayland-1"), &live)),
+            step_skip_reason(StepPhase::Session, &live, &ctx(Some("wayland-1"), &live)),
             None
         );
         // System steps always run.
         assert_eq!(
-            step_skip_reason(Phase::System, &root, &ctx(None, &root)),
+            step_skip_reason(StepPhase::System, &root, &ctx(None, &root)),
             None
         );
     }
@@ -1280,7 +1286,7 @@ mod tests {
     #[test]
     fn session_steps_in_plan_under_root() {
         let mut w = World::new();
-        step(w.module("m"), Phase::Session, "true");
+        step(w.module("m"), StepPhase::Session, "true");
         let p = plan_with(&w, &FakeRunner::new(), Some("wayland-1"), false);
         assert!(p.session[0].skip.is_some());
         assert_eq!(p.summary().steps, 0);

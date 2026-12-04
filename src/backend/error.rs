@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::model::{ModuleName, Phase, Source, UnitScope};
+use crate::model::{ModuleName, Source, StepPhase, UnitScope};
 
 use super::runner::CmdStatus;
 
@@ -104,7 +104,7 @@ pub enum BackendError {
         /// The module the step belongs to.
         module: ModuleName,
         /// The phase it ran in.
-        phase: Phase,
+        phase: StepPhase,
         /// How it exited.
         status: CmdStatus,
     },
