@@ -64,6 +64,8 @@ used wherever its tool exists; a `[platform.<name>]` block adds what only one pl
 needs. Modules can also enable services, ship their own unit files, require other modules
 and run steps at other points: see the [docs](https://zerbiniandrea.github.io/domus/).
 
+For a complete config, see the author's [dotfiles](https://github.com/zerbiniandrea/dotfiles).
+
 ## Features
 
 - **Real files, synced both ways.** Dotfiles are copied, not symlinked. Edit the live file
