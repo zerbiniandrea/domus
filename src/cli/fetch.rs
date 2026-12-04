@@ -55,6 +55,23 @@ fn normalize(path: &Path) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// The files in `files` under `paths` (files, or directories selecting every tracked file
+/// below them); all of them when `paths` is empty. A path that matches no file is an error.
+pub(crate) fn select<'a>(
+    files: &'a [(FileEntry, Inspection)],
+    paths: &[TrackedPath],
+) -> Result<Vec<&'a (FileEntry, Inspection)>> {
+    for p in paths {
+        if !files.iter().any(|(e, _)| e.tracked.is_within(p)) {
+            bail!("{p} is not tracked by any enabled module");
+        }
+    }
+    Ok(files
+        .iter()
+        .filter(|(e, _)| paths.is_empty() || paths.iter().any(|p| e.tracked.is_within(p)))
+        .collect())
+}
+
 /// What [`fetch`] needs.
 pub struct FetchInput<'a> {
     /// Enabled modules in resolved order.
@@ -93,19 +110,7 @@ pub fn fetch_inspected(
     for w in &warnings {
         writeln!(out, "warning: {w}")?;
     }
-    let selected: Vec<&(FileEntry, Inspection)> = if input.paths.is_empty() {
-        files.iter().collect()
-    } else {
-        for p in input.paths {
-            if !files.iter().any(|(e, _)| e.tracked.is_within(p)) {
-                bail!("{p} is not tracked by any enabled module");
-            }
-        }
-        files
-            .iter()
-            .filter(|(e, _)| input.paths.iter().any(|p| e.tracked.is_within(p)))
-            .collect()
-    };
+    let selected = select(&files, input.paths)?;
 
     let conflicts: Vec<_> = selected
         .iter()

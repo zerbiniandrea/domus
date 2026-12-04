@@ -8,6 +8,7 @@ domus plan --diff     # the same, with file diffs
 domus apply           # show the plan, ask, then apply it
 domus status          # files out of sync, and leftover files
 domus fetch           # copy files edited live into the repository
+domus merge           # resolve conflicts in a merge tool
 domus forget /etc/x   # stop listing a leftover file, and keep it
 domus adopt -n        # list the stow symlinks that adopt would replace
 domus why kitty       # the modules that declare a module, package, path or unit
@@ -55,7 +56,7 @@ There is no default folder, and no flag or variable names one. Each command uses
 
 If no rule matches, the command stops and asks you to run `domus init`.
 
-The state belongs to the machine, not to the config. If rule 1 finds a config other than the registered one, the commands that write (`apply`, `fetch`, `adopt` and `forget`) print a note that names both folders.
+The state belongs to the machine, not to the config. If rule 1 finds a config other than the registered one, the commands that write (`apply`, `fetch`, `merge`, `adopt` and `forget`) print a note that names both folders.
 
 If you install from a live ISO with `--root /mnt`, run `domus init` later on the installed system. The registration stores the path as you give it.
 
@@ -96,6 +97,20 @@ Files in sync and enabled units are not listed. `--diff` or `-v` adds unified di
 - A tracked directory selects every tracked file under it. A path that selects no tracked file is an error.
 - If a selected file is in conflict, `fetch` copies nothing. `--force` copies the live side over the repository.
 - `fetch` does not touch repo-changed files.
+
+## domus merge
+
+`domus merge [<path>...]` resolves files that differ on both sides: you edit the repository copy in a merge tool, next to a copy of the live file.
+
+- Without paths, `merge` takes every conflict. A path selects files as for `fetch`, and then `merge` also takes live-changed and repo-changed files. It skips a file that is missing on one side and says which command handles it.
+- The tool opens on a read-only copy of the live file, `{live}`, and the repository copy, `{repo}`. Edit the repository copy: domus ignores changes to the live copy, and it never writes the live file.
+- When the tool exits and the repository copy changed, `merge` records the live file as the base. The file is then repo-changed, and the next `domus apply` writes it. If the repository copy now equals the live file, the file is in sync.
+- If the repository copy did not change, `merge` records nothing and the file keeps its status.
+- If the tool fails, or the live file changed while the tool was open, `merge` stops. The files merged before stay merged.
+
+The tool is `merge` in [`domus.toml`](concepts.md#domustoml), for example `merge = "nvim -d {live} {repo}"`. Without it, domus runs `$DIFFPROG {live} {repo}`, as `pacdiff` does, and without `$DIFFPROG`, `vimdiff {live} {repo}`.
+
+domus stores hashes, not the content of the last sync, so `merge` is a 2-way merge: the tool shows the two sides, not what they started from.
 
 ## domus forget
 

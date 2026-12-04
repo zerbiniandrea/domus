@@ -415,6 +415,9 @@ pub struct Profile {
     /// The command that runs a command as root (`sudo`, `doas`, `run0`); `None` means
     /// `sudo`.
     pub sudo: Option<String>,
+    /// The merge tool command line, with `{live}` and `{repo}`; `None` means `$DIFFPROG`,
+    /// else `vimdiff`.
+    pub merge: Option<String>,
 }
 
 /// Everything loaded from a config directory.

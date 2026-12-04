@@ -32,7 +32,7 @@ domus compares three hashes for each file: R for the repository copy, L for the 
 | no L, B differs from R | conflict | refuses | refuses |
 | no R, L under a tracked directory | live-changed | nothing | copies to the repository |
 
-domus never propagates a deletion. For a conflict, `apply --force` keeps the repository side and `fetch --force` keeps the live side.
+domus never propagates a deletion. For a conflict, `apply --force` keeps the repository side, `fetch --force` keeps the live side, and [`domus merge`](commands.md#domus-merge) lets you combine them.
 
 Before `apply` or `fetch` writes a file, it reads both sides again. If a side changed after the plan, the command stops and asks you to run it again. One exception: `apply` replaces a live file that appeared after the plan, because a package in the packages phase usually installs it.
 

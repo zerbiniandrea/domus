@@ -36,6 +36,7 @@ fn profile_template() -> String {
 min_version = \"{major_minor}\"   # the oldest domus that can use this config; raise it when you use a newer key
 # aur_helper = \"paru\"   # needed once an enabled module lists AUR packages (Arch)
 # sudo = \"doas\"         # the command that runs commands as root (default: sudo)
+# merge = \"nvim -d {{live}} {{repo}}\"   # the tool for `domus merge` (default: $DIFFPROG, then vimdiff)
 "
     )
 }

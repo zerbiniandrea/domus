@@ -180,7 +180,7 @@ fn profile_unknown_key() {
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`
+    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`, `merge`
     ");
 }
 
@@ -208,6 +208,26 @@ fn profile_sudo() {
 
     let tmp = tree(&[("domus.toml", "sudo = \"doas -n\"")]);
     insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/domus.toml: `sudo`: "doas -n" must be a plain command name (no spaces or slashes), e.g. "doas" or "run0""#);
+}
+
+#[test]
+fn profile_merge() {
+    let tmp = tree(&[("domus.toml", "merge = \"nvim -d {live} {repo}\"")]);
+    let config = load(tmp.path(), Platform::Arch).unwrap();
+    assert_eq!(
+        config.profile.merge.as_deref(),
+        Some("nvim -d {live} {repo}")
+    );
+
+    for bad in ["", "meld", "meld {repo}", "{live} {repo}"] {
+        let tmp = tree(&[("domus.toml", &format!("merge = {bad:?}"))]);
+        let err = load_err(&tmp);
+        assert!(
+            err.starts_with("[CONFIG]/domus.toml: `merge`: ")
+                && err.contains("must be a command with `{live}` and `{repo}`"),
+            "{bad}: {err}"
+        );
+    }
 }
 
 #[test]

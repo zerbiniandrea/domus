@@ -210,7 +210,31 @@ pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigErr
     Ok(Profile {
         aur_helper: command("aur_helper", raw.aur_helper, "\"paru\" or \"yay\"")?,
         sudo: command("sudo", raw.sudo, "\"doas\" or \"run0\"")?,
+        merge: raw.merge.map(|line| merge_line(&ctx, line)).transpose()?,
     })
+}
+
+/// A merge tool command line: a command and the two files it shows.
+fn merge_line(ctx: &Ctx<'_>, line: String) -> Result<String, ConfigError> {
+    let missing: Vec<&str> = ["{live}", "{repo}"]
+        .into_iter()
+        .filter(|p| !line.contains(p))
+        .collect();
+    if line
+        .split_whitespace()
+        .next()
+        .is_none_or(|w| w.contains('{'))
+        || !missing.is_empty()
+    {
+        return Err(ctx.invalid(
+            "merge",
+            format!(
+                "{line:?} must be a command with `{{live}}` and `{{repo}}` in its arguments, \
+                 e.g. \"nvim -d {{live}} {{repo}}\" or \"meld {{live}} {{repo}}\""
+            ),
+        ));
+    }
+    Ok(line)
 }
 
 /// The version of this domus binary.

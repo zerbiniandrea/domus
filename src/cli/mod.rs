@@ -7,6 +7,7 @@ pub mod adopt;
 pub mod fetch;
 pub mod forget;
 pub mod init;
+pub mod merge;
 pub mod render;
 pub mod why;
 
@@ -81,6 +82,12 @@ pub enum Command {
         /// For conflicting files, copy live over repo instead of refusing
         #[arg(long)]
         force: bool,
+    },
+    /// Resolve files that differ on both sides in a merge tool, into the repo copy
+    Merge {
+        /// Only these files or directories (~/…, absolute, or relative to the current
+        /// directory; absolute paths are inside --root); without paths, every conflict
+        paths: Vec<PathBuf>,
     },
     /// Replace live symlinks (e.g. from GNU stow) under tracked paths with real files
     Adopt {
@@ -246,6 +253,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Apply { yes, force, diff } => cmd_apply(&ws, opts(*diff), *yes, *force),
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
         Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
+        Command::Merge { paths } => cmd_merge(&ws, paths),
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
         Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
@@ -259,7 +267,11 @@ impl Command {
     fn writes(&self) -> bool {
         matches!(
             self,
-            Self::Apply { .. } | Self::Fetch { .. } | Self::Adopt { .. } | Self::Forget { .. }
+            Self::Apply { .. }
+                | Self::Fetch { .. }
+                | Self::Merge { .. }
+                | Self::Adopt { .. }
+                | Self::Forget { .. }
         )
     }
 }
@@ -528,6 +540,34 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
     )?;
     if fetched == 0 {
         println!("Nothing to fetch.");
+    }
+    Ok(Outcome::Clean)
+}
+
+fn cmd_merge(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
+    let cwd = std::env::current_dir().context("cannot get the current directory")?;
+    let tracked = paths
+        .iter()
+        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .collect::<Result<Vec<_>>>()?;
+    let modules = enabled_modules(&ws.config, &ws.order)?;
+    let mut state = ws.state()?;
+    let diffprog = std::env::var("DIFFPROG").ok();
+    let tool = merge::tool_line(ws.config.profile.merge.as_deref(), diffprog.as_deref());
+    let offered = merge::merge(
+        &merge::MergeInput {
+            modules: &modules,
+            target: &ws.target,
+            privileged: &ws.sudo(),
+            paths: &tracked,
+            tool: &tool,
+            runner: &ProcessRunner,
+        },
+        &mut state,
+        &mut io::stdout().lock(),
+    )?;
+    if offered == 0 {
+        println!("Nothing to merge.");
     }
     Ok(Outcome::Clean)
 }

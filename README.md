@@ -106,6 +106,7 @@ domus plan          # what would change (exit 2 if anything)
 domus apply         # show the plan, confirm, apply
 domus status        # tracked files out of sync, files left behind
 domus fetch         # copy live edits back into the repo
+domus merge         # resolve conflicts in a merge tool
 domus why kitty     # which module owns a package, file or unit
 domus adopt         # replace stow symlinks with real files
 domus init          # make this folder the machine's config
