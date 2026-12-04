@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://github.com/zerbiniandrea/domus/actions/workflows/ci.yml"><img src="https://github.com/zerbiniandrea/domus/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT or Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/platforms-Arch%20%7C%20Debian%20%7C%20Fedora%20%7C%20openSUSE%20%7C%20macOS-informational" alt="Platforms: Arch, Debian, Fedora, openSUSE, macOS">
+  <a href="https://ko-fi.com/zerbyy"><img src="https://img.shields.io/badge/ko--fi-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
 
 ---
