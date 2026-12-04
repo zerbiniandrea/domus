@@ -243,8 +243,10 @@ mod tests {
             f
         }
 
+        /// Canonical, so that paths match what `canonicalize` gives on macOS, where the
+        /// temp folder is under the `/var` -> `/private/var` symlink.
         fn path(&self, rel: &str) -> PathBuf {
-            self.tmp.path().join(rel)
+            self.tmp.path().canonicalize().unwrap().join(rel)
         }
 
         fn receipt(&self, json: &str) {
