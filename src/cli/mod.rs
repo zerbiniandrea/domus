@@ -286,6 +286,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
                     },
                     git: !no_git,
                     color,
+                    os: std::env::consts::OS,
                     runner: &ProcessRunner,
                 },
                 *yes,

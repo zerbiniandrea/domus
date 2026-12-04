@@ -83,6 +83,9 @@ pub struct InitInput<'a> {
     pub git: bool,
     /// Use ANSI colors in the output.
     pub color: bool,
+    /// The OS domus runs on, as in [`std::env::consts::OS`]: on macOS, git needs the
+    /// Command Line Tools.
+    pub os: &'a str,
     /// Runs `git`.
     pub runner: &'a dyn CommandRunner,
 }
@@ -275,7 +278,7 @@ fn ask_new(input: &InitInput<'_>, dir: &Path, shown: &str, ask: &mut dyn Ask) ->
     // repo that holds the config in a subfolder.
     let git = input.git
         && !in_git_repo(dir)
-        && git_available(input.runner)
+        && git_available(input.runner, input.os)
         && ask.ask("Set up a git repository in it (`git init`)?", true)?;
     let remote = if git { ask_remote(ask)? } else { None };
     Ok(NewConfig {
@@ -369,7 +372,7 @@ fn repo_name(url: &str) -> &str {
 /// returns it. The clone must have a `domus.toml` at its root. git's own output says
 /// that it cloned.
 fn clone(input: &InitInput<'_>, url: &str, ask: &mut dyn Ask) -> Result<PathBuf> {
-    if !git_available(input.runner) {
+    if !git_available(input.runner, input.os) {
         bail!(
             "cloning {url} needs git: install it, or clone the repository yourself and run `domus init <folder>`"
         );
@@ -442,11 +445,11 @@ fn in_git_repo(dir: &Path) -> bool {
 
 /// On macOS, `/usr/bin/git` is a stub that opens the Command Line Tools installer when the
 /// tools are missing, so they must be there before domus runs it.
-fn git_available(runner: &dyn CommandRunner) -> bool {
+fn git_available(runner: &dyn CommandRunner, os: &str) -> bool {
     if !runner.has_program("git") {
         return false;
     }
-    !cfg!(target_os = "macos")
+    os != "macos"
         || runner
             .output(&Cmd::new("xcode-select").arg("-p"))
             .is_ok_and(|o| o.status.success())
@@ -534,7 +537,7 @@ pub const GUIDE: &str = concat!(
 mod tests {
     use super::*;
 
-    use crate::backend::{FakeRunner, Invocation, Reply};
+    use crate::backend::{FakeRunner, Reply};
 
     #[test]
     fn tilde_shortens_the_home_folder_only_on_the_real_root() {
@@ -606,23 +609,6 @@ mod tests {
 
     /// `init` canonicalizes the config path, and on macOS the temp dir sits behind a
     /// symlink (`/var` -> `/private/var`), so start from the canonical path.
-    /// The calls after the macOS check for the Command Line Tools in `git_available`, so
-    /// that the same assertions hold on every platform.
-    fn git_calls(runner: &FakeRunner) -> Vec<Invocation> {
-        runner
-            .invocations()
-            .into_iter()
-            .filter(|call| call.cmd.program != "xcode-select")
-            .collect()
-    }
-
-    fn git_lines(runner: &FakeRunner) -> Vec<String> {
-        git_calls(runner)
-            .iter()
-            .map(|call| call.cmd.to_string())
-            .collect()
-    }
-
     fn tempdir() -> tempfile::TempDir {
         tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
     }
@@ -644,16 +630,22 @@ mod tests {
         answers: Vec<bool>,
         runner: &FakeRunner,
     ) -> (Result<()>, Vec<String>, String) {
-        run_in(
-            tmp,
-            tmp,
-            Some(dir),
-            Answers {
-                yes_no: answers,
-                ..Answers::default()
-            },
-            runner,
-        )
+        run_on(tmp, dir, answers, runner, "linux")
+    }
+
+    /// [`run_with`] on the OS `os`.
+    fn run_on(
+        tmp: &Path,
+        dir: &Path,
+        answers: Vec<bool>,
+        runner: &FakeRunner,
+        os: &str,
+    ) -> (Result<()>, Vec<String>, String) {
+        let ask = Answers {
+            yes_no: answers,
+            ..Answers::default()
+        };
+        run_full(tmp, tmp, Some(dir), ask, runner, Agents::Ask, os)
     }
 
     fn run_in(
@@ -663,7 +655,7 @@ mod tests {
         ask: Answers,
         runner: &FakeRunner,
     ) -> (Result<()>, Vec<String>, String) {
-        run_full(tmp, cwd, dir, ask, runner, Agents::Ask)
+        run_full(tmp, cwd, dir, ask, runner, Agents::Ask, "linux")
     }
 
     fn run_full(
@@ -673,6 +665,7 @@ mod tests {
         mut ask: Answers,
         runner: &FakeRunner,
         agents: Agents,
+        os: &str,
     ) -> (Result<()>, Vec<String>, String) {
         let mut out = Vec::new();
         let res = init(
@@ -683,6 +676,7 @@ mod tests {
                 agents,
                 git: true,
                 color: false,
+                os,
                 runner,
             },
             &mut ask,
@@ -759,7 +753,7 @@ mod tests {
         assert_eq!(asked[2], GIT_QUESTION);
         assert_eq!(asked[3], REMOTE_PROMPT);
         assert_eq!(
-            git_lines(&runner),
+            runner.command_lines(),
             [
                 format!("git init --quiet {}", dir.display()),
                 format!(
@@ -806,7 +800,7 @@ mod tests {
         );
         res.unwrap();
         assert_eq!(
-            git_lines(&runner),
+            runner.command_lines(),
             [format!("git init --quiet {}", dir.display())]
         );
     }
@@ -859,9 +853,9 @@ mod tests {
             asked,
             ["Clone into [TMP]/dotfiles? Press Enter, or type another folder:"]
         );
-        let calls = git_calls(&runner);
+        let calls = runner.invocations();
         assert_eq!(
-            git_lines(&runner),
+            runner.command_lines(),
             [format!(
                 "git clone -- git@github.com:me/dotfiles.git {}",
                 dir.display()
@@ -963,7 +957,7 @@ mod tests {
         let runner = FakeRunner::new();
         let (res, _, _) = run_with(tmp.path(), &dir, vec![true, false, false], &runner);
         res.unwrap();
-        assert_eq!(git_lines(&runner), Vec::<String>::new());
+        assert_eq!(runner.command_lines(), Vec::<String>::new());
         assert!(dir.join("domus.toml").is_file());
     }
 
@@ -989,6 +983,28 @@ mod tests {
         res.unwrap();
         assert!(!asked.iter().any(|q| q == GIT_QUESTION), "{asked:?}");
         assert_eq!(runner.lookups(), ["git"]);
+    }
+
+    #[test]
+    fn on_macos_without_the_command_line_tools_git_is_not_asked_about() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = FakeRunner::new().with("xcode-select -p", Reply::exit(2, "", ""));
+        let (res, asked, _) = run_on(tmp.path(), &dir, vec![true, false], &runner, "macos");
+        res.unwrap();
+        assert!(!asked.iter().any(|q| q == GIT_QUESTION), "{asked:?}");
+        assert_eq!(runner.command_lines(), ["xcode-select -p"]);
+    }
+
+    #[test]
+    fn on_macos_with_the_command_line_tools_git_is_asked_about() {
+        let tmp = tempdir();
+        let dir = tmp.path().join("domus");
+        let runner = FakeRunner::new();
+        let (res, asked, _) = run_on(tmp.path(), &dir, vec![true, false, false], &runner, "macos");
+        res.unwrap();
+        assert!(asked.iter().any(|q| q == GIT_QUESTION), "{asked:?}");
+        assert_eq!(runner.command_lines(), ["xcode-select -p"]);
     }
 
     #[test]
@@ -1049,7 +1065,7 @@ mod tests {
             yes_no: answers,
             ..Answers::default()
         };
-        run_full(tmp, tmp, Some(dir), ask, &no_git(), Agents::Add)
+        run_full(tmp, tmp, Some(dir), ask, &no_git(), Agents::Add, "linux")
     }
 
     #[test]

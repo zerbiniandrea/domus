@@ -7,6 +7,8 @@ on:
     paths-ignore: [README.md, 'LICENSE-*', 'assets/**', 'docs/**']
   pull_request:
     paths-ignore: [README.md, 'LICENSE-*', 'assets/**', 'docs/**']
+  # `gh workflow run ci.yml --ref <branch>` runs the macOS job without a PR.
+  workflow_dispatch:
 permissions: { contents: read }
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
