@@ -26,7 +26,7 @@ Then each new file syncs like a first `fetch`. If the repository copy is missing
 
 ## Example: a real migration
 
-The author's dotfiles moved from stow and shell scripts to domus in [one commit](https://github.com/zerbiniandrea/dotfiles/commit/2cd2d4e5331db182fb23a818cf4993893544df15). Stow handled the home files; a package list and an `apply.sh` handled the rest. Take one intent, "don't freeze when RAM runs out": zram swap, earlyoom and SysRq. [Before](https://github.com/zerbiniandrea/dotfiles/tree/b044a9dd1c93a732bac7559726d082ac9db2fe3d), it was spread over four places:
+[zerbiniandrea/dotfiles](https://github.com/zerbiniandrea/dotfiles) moved from stow and shell scripts to domus in [one commit](https://github.com/zerbiniandrea/dotfiles/commit/2cd2d4e5331db182fb23a818cf4993893544df15). Stow handled the home files; a package list and an `apply.sh` handled the rest. Take one intent, "don't freeze when RAM runs out": zram swap, earlyoom and SysRq. [Before](https://github.com/zerbiniandrea/dotfiles/tree/b044a9dd1c93a732bac7559726d082ac9db2fe3d), it was spread over four places:
 
 ```
 dotfiles/
