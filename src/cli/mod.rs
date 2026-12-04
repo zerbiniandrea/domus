@@ -6,6 +6,7 @@
 pub mod adopt;
 pub mod fetch;
 pub mod forget;
+pub mod git;
 pub mod init;
 pub mod merge;
 pub mod render;
@@ -70,6 +71,25 @@ pub enum Command {
         /// Show unified diffs of files
         #[arg(short, long)]
         diff: bool,
+    },
+    /// Pull the config with git (fast-forward only), then show the plan, confirm, and
+    /// execute it
+    Pull {
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+        /// Overwrite conflicting live files with the repo copy
+        #[arg(long)]
+        force: bool,
+        /// Show unified diffs of files
+        #[arg(short, long)]
+        diff: bool,
+    },
+    /// Push the config with git; other arguments go to `git push`
+    Push {
+        /// Arguments for `git push`, e.g. --force-with-lease
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// List tracked files that are not in sync, and leftover files (exit 0: none, 2:
     /// otherwise)
@@ -242,6 +262,12 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
             print!("{}", init::GUIDE);
             return Ok(Outcome::Clean);
         }
+        // git runs before the config is loaded: a pull may fix a config that does not load.
+        Command::Pull { .. } => git::pull(&ProcessRunner, &locate(&target, &cwd)?.0)?,
+        Command::Push { args } => {
+            git::push(&ProcessRunner, &locate(&target, &cwd)?.0, args)?;
+            return Ok(Outcome::Clean);
+        }
         _ => {}
     }
     let ws = Workspace::load(target, &cwd, cli.machine.as_deref())?;
@@ -255,14 +281,18 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
     };
     match &cli.command {
         Command::Plan { diff, force } => cmd_plan(&ws, opts(*diff), *force),
-        Command::Apply { yes, force, diff } => cmd_apply(&ws, opts(*diff), *yes, *force),
+        Command::Apply { yes, force, diff } | Command::Pull { yes, force, diff } => {
+            cmd_apply(&ws, opts(*diff), *yes, *force)
+        }
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
         Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
         Command::Merge { paths } => cmd_merge(&ws, paths),
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
         Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
-        Command::Init { .. } | Command::Guide => unreachable!("handled above"),
+        Command::Init { .. } | Command::Guide | Command::Push { .. } => {
+            unreachable!("handled above")
+        }
     }
 }
 
@@ -273,6 +303,7 @@ impl Command {
         matches!(
             self,
             Self::Apply { .. }
+                | Self::Pull { .. }
                 | Self::Fetch { .. }
                 | Self::Merge { .. }
                 | Self::Adopt { .. }

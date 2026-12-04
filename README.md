@@ -106,6 +106,8 @@ does the same.
 ```sh
 domus plan          # what would change (exit 2 if anything)
 domus apply         # show the plan, confirm, apply
+domus pull          # git pull the config, then apply
+domus push          # git push the config
 domus status        # tracked files out of sync, files left behind
 domus fetch         # copy live edits back into the repo
 domus merge         # resolve conflicts in a merge tool

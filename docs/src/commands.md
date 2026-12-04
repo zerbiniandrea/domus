@@ -6,6 +6,8 @@ domus guide           # print this guide
 domus plan            # show what apply would do
 domus plan --diff     # the same, with file diffs
 domus apply           # show the plan, ask, then apply it
+domus pull            # git pull the config, then apply it
+domus push            # git push the config
 domus status          # files out of sync, and leftover files
 domus fetch           # copy files edited live into the repository
 domus merge           # resolve conflicts in a merge tool
@@ -58,7 +60,7 @@ There is no default folder, and no flag or variable names one. Each command uses
 
 If no rule matches, the command stops and asks you to run `domus init`.
 
-The state belongs to the machine, not to the config. If rule 1 finds a config other than the registered one, the commands that write (`apply`, `fetch`, `merge`, `adopt` and `forget`) print a note that names both folders.
+The state belongs to the machine, not to the config. If rule 1 finds a config other than the registered one, the commands that write (`apply`, `pull`, `fetch`, `merge`, `adopt` and `forget`) print a note that names both folders.
 
 If you install from a live ISO with `--root /mnt`, run `domus init` later on the installed system. The registration stores the path as you give it.
 
@@ -86,6 +88,18 @@ Files in sync and enabled units are not listed. `--diff` or `-v` adds unified di
 - If there are conflicts, `apply` refuses. `--force` writes the repository side over them.
 - `apply` writes exactly the content that the plan shows. See [Sync](files.md#sync) for the check before each write.
 - `apply` stops at the first error. It saves the state of the files that it wrote.
+
+## domus pull
+
+`domus pull [--yes] [--force] [--diff]` runs `git pull --ff-only` in the config, then does what `apply` does with the same flags.
+
+- git runs on the terminal, so it can show progress and ask for a passphrase or password. It runs before domus loads the config, so a pull can bring the fix for a config that does not load.
+- `--ff-only` refuses a pull that needs a merge, for example when you committed on this machine too. Then `pull` stops before it applies anything: merge or rebase with git in the config folder, then run `domus pull` again.
+- The config must be in a git repository, as the config folder or a folder above it.
+
+## domus push
+
+`domus push [<git push arguments>...]` runs `git push` in the config, from any folder. Arguments go to git unchanged, for example `domus push -u origin main` or `domus push --force-with-lease`. `push` does not commit: commit with git first.
 
 ## domus status
 
