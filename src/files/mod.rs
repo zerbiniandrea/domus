@@ -20,6 +20,7 @@ mod diff;
 mod error;
 mod expand;
 mod hash;
+mod leftover;
 mod ops;
 mod paths;
 mod privileged;
@@ -30,6 +31,7 @@ pub use diff::unified_diff;
 pub use error::FilesError;
 pub use expand::{ExpandWarning, Expansion, FileEntry, Side, expand_enabled, expand_module};
 pub use hash::{FileContent, FileHash};
+pub use leftover::{Leftovers, claimed, find_leftovers};
 pub use ops::{apply, fetch, read_live, read_repo, write_live, write_repo};
 pub use paths::{
     home_in_root, live_path, module_repo_path, repo_path, tracked_from_live, tracked_from_repo,

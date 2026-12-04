@@ -208,6 +208,35 @@ fn status_after_live_edit_then_fetch() {
 }
 
 #[test]
+fn disabled_module_leaves_leftovers_until_deleted_or_forgotten() {
+    let env = Env::standard();
+    env.domus(&["apply", "--yes"]).assert().success();
+    env.write(
+        "cfg/modules/kitty/module.toml",
+        "description = \"Terminal\"\ndisabled = true\n\n[files]\ntrack = [\"~/.config/kitty\"]\n",
+    );
+    env.write("cfg/modules/base/module.toml", "description = \"Base\"\n");
+
+    // Listed, but not a change: apply leaves the files alone.
+    insta::assert_snapshot!("plan_leftovers", env.stdout(&["plan"], 0));
+    insta::assert_snapshot!("status_leftovers", env.stdout(&["status"], 2));
+
+    env.domus(&["forget", "/etc/nope"])
+        .assert()
+        .code(1)
+        .stderr("error: /etc/nope is not a leftover file: `domus status` lists them\n");
+    let out = env.stdout(&["forget", "/home/me/.config/kitty"], 0);
+    assert_eq!(out, "forgot ~/.config/kitty/kitty.conf\n");
+    assert_eq!(env.read(KITTY_LIVE), "font_size 12\n");
+
+    // Deleted by hand: the next apply drops the record, and nothing is left to report.
+    fs::remove_file(env.path("root/etc/hostname")).unwrap();
+    env.domus(&["apply", "--yes"]).assert().success();
+    assert!(!env.read(STATE).contains("/etc/hostname"));
+    env.domus(&["status"]).assert().code(0).stdout("");
+}
+
+#[test]
 fn fetch_path_forms_and_untracked() {
     let env = Env::standard();
     env.domus(&["apply", "--yes"]).assert().success();

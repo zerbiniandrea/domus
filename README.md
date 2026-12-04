@@ -22,8 +22,9 @@ what it needs. `domus apply` makes the machine match: packages, config files, se
 - **Plan first.** `domus plan` shows exactly what `apply` would do, with diffs.
 - **Packages from pacman, apt, dnf, zypper, Flatpak and Homebrew**, and on Arch from the
   AUR with the helper you choose.
-- **Self-contained modules.** A module lists everything it needs; delete the folder and
-  it is gone. `domus why` tells you which module owns a package, file or unit.
+- **Self-contained modules.** A module lists everything it needs; disable or delete it
+  and `domus status` lists the files it left behind. `domus why` tells you which module
+  owns a package, file or unit.
 - **Leaving stow is one command.** `domus adopt` turns stow symlinks into real files.
 
 ## Install
@@ -83,7 +84,7 @@ and its [multiple platforms](docs/reference.md#multiple-platforms) section.
 ```sh
 domus plan          # what would change (exit 2 if anything)
 domus apply         # show the plan, confirm, apply
-domus status        # tracked files out of sync
+domus status        # tracked files out of sync, files left behind
 domus fetch         # copy live edits back into the repo
 domus why kitty     # which module owns a package, file or unit
 ```

@@ -111,6 +111,11 @@ impl Run<'_, '_> {
                 self.dirty = true;
             }
         }
+        // Leftovers deleted by hand: nothing left to report.
+        for tracked in &plan.leftovers.gone {
+            self.state.forget(tracked);
+            self.dirty = true;
+        }
         self.steps(&plan.prepare)?;
         self.packages(plan)?;
         self.files(plan)?;

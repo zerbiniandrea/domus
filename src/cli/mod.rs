@@ -5,6 +5,7 @@
 
 pub mod adopt;
 pub mod fetch;
+pub mod forget;
 pub mod render;
 pub mod why;
 
@@ -18,7 +19,7 @@ use clap::{ArgAction, Parser, Subcommand};
 
 use crate::apply::{self, ApplyContext};
 use crate::backend::ProcessRunner;
-use crate::files::{State, Sudo};
+use crate::files::{State, Sudo, find_leftovers};
 use crate::model::{Config, ModuleName, Target};
 use crate::plan::{self, PlanInput, enabled_modules, inspect_all};
 use render::RenderOptions;
@@ -67,7 +68,8 @@ pub enum Command {
         #[arg(short, long)]
         diff: bool,
     },
-    /// List tracked files that are not in sync (exit 0: all in sync, 2: otherwise)
+    /// List tracked files that are not in sync, and leftover files (exit 0: none, 2:
+    /// otherwise)
     Status {
         /// Show unified diffs of files
         #[arg(short, long)]
@@ -90,6 +92,13 @@ pub enum Command {
         /// Show what would be done without writing anything
         #[arg(short = 'n', long)]
         dry_run: bool,
+    },
+    /// Stop reporting leftover files (no longer tracked by any module); the files stay
+    Forget {
+        /// Leftover files or directories (~/…, absolute, or relative to the current
+        /// directory; absolute paths are inside --root)
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
     },
     /// Explain a module, a package or a tracked path from the config
     Why {
@@ -179,6 +188,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
         Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
+        Command::Forget { paths } => cmd_forget(&ws, paths),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
     }
 }
@@ -306,11 +316,14 @@ fn cmd_status(ws: &Workspace, opts: RenderOptions) -> Result<Outcome> {
     let state = ws.state()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let plan::Inspected { files, warnings } = inspect_all(&modules, &ws.target, &state, &Sudo)?;
-    print!("{}", render::status(&files, &warnings, opts));
+    let leftovers = find_leftovers(&modules, &ws.target, &state, &Sudo)
+        .context("cannot look for leftover files")?
+        .present;
+    print!("{}", render::status(&files, &leftovers, &warnings, opts));
     let all_in_sync = files
         .iter()
         .all(|(_, i)| i.status == crate::files::Status::InSync);
-    Ok(if all_in_sync {
+    Ok(if all_in_sync && leftovers.is_empty() {
         Outcome::Clean
     } else {
         Outcome::Changes
@@ -339,6 +352,19 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
     if fetched == 0 {
         println!("Nothing to fetch.");
     }
+    Ok(Outcome::Clean)
+}
+
+fn cmd_forget(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
+    let cwd = std::env::current_dir().context("cannot get the current directory")?;
+    let tracked = paths
+        .iter()
+        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .collect::<Result<Vec<_>>>()?;
+    let modules = enabled_modules(&ws.config, &ws.order)?;
+    let mut state = ws.state()?;
+    forget::forget(&modules, &tracked, &mut state, &mut io::stdout().lock())?;
+    state.save(&ws.target).context("cannot save the state")?;
     Ok(Outcome::Clean)
 }
 

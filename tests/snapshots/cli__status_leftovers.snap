@@ -1,0 +1,6 @@
+---
+source: tests/cli.rs
+expression: "env.stdout(&[\"status\"], 2)"
+---
+leftover      /etc/hostname: no enabled module tracks it
+leftover      ~/.config/kitty/kitty.conf: no enabled module tracks it

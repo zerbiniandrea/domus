@@ -1,0 +1,10 @@
+---
+source: tests/cli.rs
+expression: "env.stdout(&[\"plan\"], 0)"
+---
+files
+  ? /etc/hostname: leftover, no enabled module tracks it: delete it or `domus forget` it
+  ? ~/.config/kitty/kitty.conf: leftover, no enabled module tracks it: delete it or `domus forget` it
+
+disabled: kitty
+Nothing to do; 2 leftover files.

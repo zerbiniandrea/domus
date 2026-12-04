@@ -119,6 +119,21 @@ impl State {
         self.files.iter().map(|(k, v)| (k.as_str(), &v.hash))
     }
 
+    /// The recorded paths, sorted. A key that is not a valid tracked path (a hand-edited
+    /// state file) is left out with a warning.
+    pub fn paths(&self) -> Vec<TrackedPath> {
+        self.files
+            .keys()
+            .filter_map(|key| {
+                let parsed = parse_key(key);
+                if parsed.is_none() {
+                    tracing::warn!("ignoring state record `{key}`: not a `~/…` or `/…` path");
+                }
+                parsed
+            })
+            .collect()
+    }
+
     /// Number of records.
     pub fn len(&self) -> usize {
         self.files.len()
@@ -130,10 +145,39 @@ impl State {
     }
 }
 
+/// Inverse of the key form [`TrackedPath`]'s `Display` gives (`~/x`, `/x`).
+fn parse_key(key: &str) -> Option<TrackedPath> {
+    let tracked = match key.strip_prefix("~/") {
+        Some(rest) => TrackedPath::Home(rest.into()),
+        None => TrackedPath::Root(key.strip_prefix('/')?.into()),
+    };
+    tracked.validate().ok().map(|()| tracked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::files::testutil::{put, target};
+
+    #[test]
+    fn paths_parse_keys_and_skip_invalid_ones() {
+        let mut state = State::default();
+        state.record(&TrackedPath::Home(".config/x".into()), hash("a"));
+        state.record(&TrackedPath::Root("etc/y".into()), hash("b"));
+        state
+            .files
+            .insert("relative".into(), StateEntry { hash: hash("c") });
+        state
+            .files
+            .insert("~/../z".into(), StateEntry { hash: hash("d") });
+        assert_eq!(
+            state.paths(),
+            [
+                TrackedPath::Root("etc/y".into()),
+                TrackedPath::Home(".config/x".into()),
+            ]
+        );
+    }
 
     fn hash(s: &str) -> FileHash {
         FileContent::new(s.as_bytes().to_vec(), 0o644).hash()

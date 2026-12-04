@@ -341,6 +341,16 @@ as skipped, like the AUR packages.
   | R missing, L present | live-changed (new live file under a tracked dir) | — | copy to repo |
 
   Deletions are never propagated automatically.
+- **Leftovers.** A state record that lies within no enabled module's `track` entry and is
+  none of their unit files (on the current platform) is a leftover: the module was disabled
+  or deleted, runs on other platforms only, or the entry was removed. domus never deletes
+  it. While the live path exists (any kind of entry, looked up through sudo when
+  unreadable) `plan` lists it under `files` (`? /etc/x: leftover, no enabled module tracks
+  it: delete it or `domus forget` it`, a `leftover file` note in the summary, not a change)
+  and `status` too (exit 2). Once it is gone, `apply` drops the record (no output). `domus
+  forget` drops records while keeping the files. Re-enabling the module before either
+  finds its bases still there. Packages and units are not recorded, so they leave no
+  leftovers: domus does not know which of them it installed or enabled.
 - Writes: atomic (write temp file in the target dir, fsync, rename), create parent dirs,
   preserve mode from the source. For paths outside `~` when root is `/`, writes go through
   `sudo install -D -m <mode>`; reads of unreadable files through `sudo cat`. When root is
@@ -475,7 +485,10 @@ This is decided when the plan is built.
 { "version": 1, "files": { "~/.config/kitty/kitty.conf": { "hash": "sha256:…" } } }
 ```
 
-Written atomically. A missing state file = empty state. Unknown `version` → error.
+Written atomically. A missing state file = empty state. Unknown `version` → error. A
+record is kept when its module is disabled or deleted (see "Leftovers" under "Tracked
+files") and dropped only by `apply` (live file gone) or `domus forget`. A key that is not a
+`~/…` or `/…` path is ignored with a warning.
 
 ## Commands
 
@@ -505,7 +518,8 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   units are not listed. When any module is disabled, one dim line right before the summary
   names them (`disabled: alacritty, niri`), so they are not forgotten; likewise a second
   dim line after it names the enabled modules skipped because their `platforms` leave out
-  this one (`other platforms: hyprland, sddm`). Neither affects the exit code. Unified diffs are shown only with `--diff` (or `-v`); by default
+  this one (`other platforms: hyprland, sddm`). Neither affects the exit code, nor do
+  leftover files (listed under `files`). Unified diffs are shown only with `--diff` (or `-v`); by default
   just paths, a short description and a summary line. Exit 2 when there are packages to
   install, files to write, units to enable or conflicts; steps (which run on every apply)
   and live-changed files (which apply leaves alone) do not count as changes; building the
@@ -524,10 +538,11 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   on the first error; the state is saved anyway with every file written so far plus the
   bases of files found in sync.
 - `domus status [--diff]` — one line per tracked file that is not in sync
-  (repo-changed / live-changed / conflict), plus expansion warnings. Expansion warnings
+  (repo-changed / live-changed / conflict), one per leftover file (`leftover      /etc/x:
+  no enabled module tracks it`), plus expansion warnings. Expansion warnings
   (symlinks, special files, kind mismatches) are printed once, by the command's own
   output (`plan`/`apply` under `files`, `status`, `fetch`), never also as log lines. Prints nothing when
-  everything is in sync. Exit 0 when all in sync, 2 otherwise.
+  everything is in sync and there are no leftovers. Exit 0 then, 2 otherwise.
 - `domus fetch [<path>…] [--force]` — copy live-changed files back into the repo and
   record their bases. Paths may be `~/…`, absolute, or relative to the current directory;
   absolute paths are interpreted inside `--root` like `track` entries (so a shell-expanded
@@ -538,6 +553,12 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   right before it is written (the live content copied must be the one classified, the repo
   copy must still have its classified hash); otherwise fetch stops there (exit 1) and saves
   the state of what was fetched so far.
+- `domus forget <path>…` — drop leftover files from the state (see "Leftovers"); the
+  live files are left as they are. At least one path; path forms as for `fetch`, a
+  directory selecting every leftover under it, whether its live file exists or not. A
+  path selecting no leftover (tracked, never synced, or already forgotten) → ``<path> is
+  not a leftover file: `domus status` lists them``, before anything is dropped. Prints
+  `forgot <path>` per record, saves the state, exit 0.
 - `domus adopt [<path>…] [--dry-run]` — migrate from GNU stow (or any symlink farm):
   replace live symlinks under tracked paths with real copies of what they point to. Path
   selection as for `fetch` (a path inside a tracked directory narrows the scan to it);
@@ -597,8 +618,8 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   matched → error, exit 1; otherwise exit 0. Colors as for the other commands.
 
 ## Not done yet
-Undoing a module (removing its packages, files or units when it is disabled or deleted),
-generated meta-packages, line edits, secrets, handlers, packaging/releases.
+Undoing a module: removing its files (only listed, see "Leftovers"), packages or units
+(not recorded at all), or reverting its steps. Generated meta-packages, line edits, secrets, handlers, packaging/releases.
 
 Left out of platforms on purpose, for simplicity: a `native` source mapping to the platform's
 manager, per-platform path remapping (`~/Library/...` vs `~/.config/...`: track both, or

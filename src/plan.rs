@@ -14,8 +14,8 @@ use crate::backend::{
     CommandRunner, StepContext, desired_packages, naming, package_backend, unit_backend,
 };
 use crate::files::{
-    ConflictReason, ExpandWarning, FileContent, FileEntry, FileHash, Inspection, Privileged, State,
-    Status, expand_enabled, inspect,
+    ConflictReason, ExpandWarning, FileContent, FileEntry, FileHash, Inspection, Leftovers,
+    Privileged, State, Status, expand_enabled, find_leftovers, inspect,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -58,6 +58,9 @@ pub struct Plan {
     pub files: Vec<FilePlan>,
     /// Things skipped while expanding tracked paths.
     pub file_warnings: Vec<ExpandWarning>,
+    /// Files synced once that no enabled module tracks anymore: listed while the live
+    /// file exists, forgotten by `apply` once it is gone.
+    pub leftovers: Leftovers,
     /// System phase steps, module order.
     pub system: Vec<StepPlan>,
     /// Units phase, first: managers to reload because unit files are written (system,
@@ -255,6 +258,8 @@ pub struct Summary {
     pub conflicts: usize,
     /// Live-changed files (apply leaves them alone).
     pub live_changed: usize,
+    /// Leftover files still on the system (apply leaves them alone).
+    pub leftovers: usize,
     /// Files already in sync.
     pub in_sync: usize,
     /// Skipped packages, units and steps.
@@ -307,6 +312,7 @@ impl Plan {
                 s.steps += 1;
             }
         }
+        s.leftovers = self.leftovers.present.len();
         s.skipped += self.reloads.iter().filter(|r| r.skip.is_some()).count();
         for u in &self.units {
             match u.action {
@@ -368,6 +374,8 @@ fn queryable_under_root(source: Source) -> bool {
 pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
     let modules = enabled_modules(input.config, input.order)?;
     let (files, file_warnings) = plan_files(&modules, input)?;
+    let leftovers = find_leftovers(&modules, input.target, input.state, input.privileged)
+        .context("cannot look for leftover files")?;
     let step_ctx = StepContext {
         runner: input.runner,
         target: input.target,
@@ -384,6 +392,7 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
         aur_bootstrap,
         files,
         file_warnings,
+        leftovers,
         system: plan_steps(&modules, Phase::System, input.target, &step_ctx),
         reloads,
         units: plan_units(&modules, input)?,

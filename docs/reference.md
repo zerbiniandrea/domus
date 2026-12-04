@@ -96,9 +96,10 @@ is module `kitty`).
 domus plan            # what apply would do (exit 0: nothing, 2: changes)
 domus plan --diff     # … with unified diffs of files
 domus apply           # show the plan, confirm, execute
-domus status          # tracked files that are out of sync (exit 0/2)
+domus status          # tracked files out of sync, leftover files (exit 0/2)
 domus fetch           # copy files edited live back into the repo
 domus fetch ~/.config/kitty
+domus forget /etc/x   # stop listing a leftover file, keep it
 domus adopt -n        # which stow symlinks would be replaced by real files
 domus adopt           # … replace them
 domus why kitty       # module kitty, and every module declaring package kitty
@@ -112,6 +113,15 @@ more logs; repeat for more).
 
 Typical loop: edit a file in place, `domus status` shows it as live-changed, `domus fetch`
 copies it into the repo, commit. Or edit the repo copy and `domus apply`.
+
+### Leftovers
+
+domus never deletes files. When a module is disabled or deleted (or a `track` entry
+removed), the files it synced stay on the machine, and `plan` and `status` list them as
+leftovers (`status` exits 2). Delete what you no longer want; the next `apply` stops
+listing it. To keep a file but stop hearing about it, `domus forget <path>` (a directory
+selects every leftover under it). Packages and enabled units are not tracked this way:
+remove them by hand.
 
 ### Migrating from GNU stow
 

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use crate::apply::Applied;
 use crate::backend::naming;
 use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
-use crate::model::Step;
+use crate::model::{Step, TrackedPath};
 use crate::plan::{
     FileAction, FilePlan, PackagePlan, PackageStep, Plan, ReloadPlan, StepPlan, Summary, UnitAction,
 };
@@ -130,10 +130,14 @@ pub fn plan(plan: &Plan, opts: RenderOptions) -> String {
         .iter()
         .filter(|f| !matches!(f.action, FileAction::InSync { .. }))
         .collect();
-    if !shown_files.is_empty() || !plan.file_warnings.is_empty() {
+    let leftovers = &plan.leftovers.present;
+    if !shown_files.is_empty() || !leftovers.is_empty() || !plan.file_warnings.is_empty() {
         o.header("files");
         for f in shown_files {
             file_item(&mut o, f);
+        }
+        for path in leftovers {
+            o.item("?", Paint::Yellow, &format!("{path}: {LEFTOVER}"));
         }
         for w in &plan.file_warnings {
             o.warning(&w.to_string());
@@ -240,6 +244,9 @@ fn reload_items(o: &mut Out, r: &ReloadPlan) {
 fn join_display<T: std::fmt::Display>(items: impl Iterator<Item = T>) -> String {
     items.map(|i| i.to_string()).collect::<Vec<_>>().join(", ")
 }
+
+/// What a leftover is and what to do about it, after its path.
+const LEFTOVER: &str = "leftover, no enabled module tracks it: delete it or `domus forget` it";
 
 fn file_item(o: &mut Out, f: &FilePlan) {
     let path = &f.entry.tracked;
@@ -381,6 +388,9 @@ pub fn summary_line(s: &Summary) -> String {
             plural(s.live_changed, "file", "files")
         ));
     }
+    if s.leftovers > 0 {
+        notes.push(plural(s.leftovers, "leftover file", "leftover files"));
+    }
     if s.skipped > 0 {
         notes.push(format!("{} skipped", s.skipped));
     }
@@ -421,10 +431,11 @@ pub fn applied_line(a: &Applied) -> String {
     }
 }
 
-/// Renders the out-of-sync files for `domus status` (empty when all are in sync and
-/// there are no warnings).
+/// Renders the out-of-sync files and the leftovers for `domus status` (empty when all
+/// are in sync and there are no leftovers or warnings).
 pub fn status(
     files: &[(crate::files::FileEntry, Inspection)],
+    leftovers: &[TrackedPath],
     warnings: &[ExpandWarning],
     opts: RenderOptions,
 ) -> String {
@@ -446,6 +457,10 @@ pub fn status(
             let as_apply = i.status == Status::RepoChanged;
             diff_inspection(&mut o, i, as_apply, &entry.tracked.to_string());
         }
+    }
+    for path in leftovers {
+        let label = o.paint(Paint::Yellow, &format!("{:<12}", "leftover"));
+        o.line(&format!("{label}  {path}: no enabled module tracks it"));
     }
     for w in warnings {
         let label = o.paint(Paint::Yellow, "warning:");
@@ -469,6 +484,7 @@ mod tests {
             steps: 3,
             conflicts: 1,
             live_changed: 2,
+            leftovers: 1,
             in_sync: 5,
             skipped: 1,
         };
@@ -477,7 +493,7 @@ mod tests {
             "Plan: install 2 packages, build the AUR helper, write 1 file, enable 1 unit, \
              run 3 steps; \
              1 conflict (apply refuses; --force keeps the repo side), 2 files changed live, \
-             1 skipped."
+             1 leftover file, 1 skipped."
         );
     }
 
