@@ -1,31 +1,43 @@
-<p align="center">
+<h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
     <img src="assets/logo/logo-light.svg" alt="domus" height="72">
   </picture>
+</h1>
+
+<p align="center"><b>Your machines, declared in modules.</b></p>
+
+<p align="center">
+  A declarative dotfiles and system configuration manager for Linux and macOS.
 </p>
 
-<p align="center">Your machines, declared in modules.</p>
+<p align="center">
+  <a href="https://github.com/zerbiniandrea/domus/actions/workflows/ci.yml"><img src="https://github.com/zerbiniandrea/domus/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue" alt="License: MIT or Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/platforms-Arch%20%7C%20Debian%20%7C%20Fedora%20%7C%20openSUSE%20%7C%20macOS-informational" alt="Platforms: Arch, Debian, Fedora, openSUSE, macOS">
+</p>
 
 ---
 
-domus describes one machine (Arch, Debian/Ubuntu, Fedora, openSUSE or macOS) as a folder of
-**modules**: one per intent (`kitty`, `docker`, `backup`…), each saying why it exists and
-what it needs. `domus apply` makes the machine match: packages, config files, services
-(systemd or launchd) and setup steps, in a fixed order.
+domus describes a machine as a folder of **modules**, one per intent (`kitty`, `docker`,
+`backup`…). Each module lists what it needs: packages, config files, services and setup
+steps. `domus apply` makes the machine match.
 
-- **Real files, synced both ways.** Tracked files are copied, not symlinked. Edit the live
-  file or the repo copy; a 3-way comparison finds which side changed and never silently
+It runs on **Arch Linux, Debian/Ubuntu, Fedora, openSUSE and macOS**, and installs
+packages with **pacman, the AUR, apt, dnf, zypper, Flatpak and Homebrew**.
+
+## Features
+
+- **Real files, synced both ways.** Dotfiles are copied, not symlinked. Edit the live file
+  or the repo copy: a 3-way comparison finds which side changed and never silently
   overwrites a conflict.
-- **One repo, every machine.** Arch desktop, Ubuntu laptop, Mac: `[platform.debian]` /
-  `[platform.macos]` blocks add what differs, and domus detects where it runs.
-- **Plan first.** `domus plan` shows exactly what `apply` would do, with diffs.
-- **Packages from pacman, apt, dnf, zypper, Flatpak and Homebrew**, and on Arch from the
-  AUR with the helper you choose.
-- **Self-contained modules.** A module lists everything it needs; disable or delete it
-  and `domus status` lists the files it left behind. `domus why` tells you which module
-  owns a package, file or unit.
-- **Leaving stow is one command.** `domus adopt` turns stow symlinks into real files.
+- **One repo, every machine.** `[platform.debian]` or `[platform.macos]` blocks add what
+  differs; domus detects where it runs.
+- **Plan before apply.** `domus plan` shows exactly what would change, with diffs.
+- **Services included.** Enable systemd units or launchd jobs, or ship your own.
+- **Self-contained modules.** Disable a module and `domus status` lists what it left
+  behind. `domus why` tells you which module owns a package, file or unit.
+- **Easy to leave GNU stow.** `domus adopt` turns stow symlinks into real files.
 
 ## Install
 
@@ -36,7 +48,7 @@ git clone https://github.com/zerbiniandrea/domus
 cargo install --path domus --locked
 ```
 
-## A module
+## Quick start
 
 ```
 ~/dotfiles/
@@ -52,34 +64,21 @@ cargo install --path domus --locked
 description = "Terminal emulator"
 
 [packages]
-pacman = ["kitty"]
-
-[files]
-track = ["~/.config/kitty"]
-```
-
-The same module on several machines: top-level sources apply where they exist, and a
-`[platform.<name>]` block adds what only one platform needs.
-
-```toml
-description = "Terminal emulator"
-
-[packages]
 pacman = ["kitty"]                  # Arch
 cask = ["kitty"]                    # macOS
 
 [files]
 track = ["~/.config/kitty"]
 
-[platform.debian]
+[platform.debian]                   # only on Debian/Ubuntu
 packages.flatpak = ["net.kovidgoyal.kitty"]
 ```
 
-Modules can also enable services (systemd units, launchd jobs), ship their own unit
-files, require other modules and run shell steps. See the [reference](docs/reference.md)
-and its [multiple platforms](docs/reference.md#multiple-platforms) section.
+Top-level package sources apply wherever they exist; a `[platform.<name>]` block adds what
+only one platform needs. Modules can also enable services, require other modules and run
+shell steps: see the [reference](docs/reference.md).
 
-## Use
+## Commands
 
 ```sh
 domus plan          # what would change (exit 2 if anything)
@@ -87,13 +86,16 @@ domus apply         # show the plan, confirm, apply
 domus status        # tracked files out of sync, files left behind
 domus fetch         # copy live edits back into the repo
 domus why kitty     # which module owns a package, file or unit
+domus adopt         # replace stow symlinks with real files
 ```
 
 The config lives in `~/dotfiles` by default (`--config` or `DOMUS_CONFIG` to change it).
 
-## Docs
+## Documentation
 
-- [Reference](docs/reference.md): config format, every command, migrating from stow
+- [Reference](docs/reference.md): config format, every command,
+  [multiple platforms](docs/reference.md#multiple-platforms),
+  [migrating from GNU stow](docs/reference.md#migrating-from-gnu-stow)
 - [Design](DESIGN.md): the model and why it is this way
 
 ## License
