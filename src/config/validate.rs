@@ -211,6 +211,7 @@ pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigErr
         aur_helper: command("aur_helper", raw.aur_helper, "\"paru\" or \"yay\"")?,
         sudo: command("sudo", raw.sudo, "\"doas\" or \"run0\"")?,
         merge: raw.merge.map(|line| merge_line(&ctx, line)).transpose()?,
+        commit: raw.commit,
     })
 }
 

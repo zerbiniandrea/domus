@@ -30,6 +30,7 @@ min_version = "0.2"   # the oldest domus that can use this config
 aur_helper = "paru"   # the command for AUR packages
 sudo = "doas"         # the command that runs commands as root
 merge = "nvim -d {live} {repo}"   # the tool for `domus merge`
+commit = true         # commit what fetch, merge and adopt write into the config
 ```
 
 | Key | Default | Meaning |
@@ -38,6 +39,7 @@ merge = "nvim -d {live} {repo}"   # the tool for `domus merge`
 | `aur_helper` | none | The command for AUR installs. See [Packages](packages.md#aur). |
 | `sudo` | `sudo` | The command that runs commands as root on the live system, for example `doas` or `run0`. It must be a command name in `PATH`, without arguments. domus uses it for package installs, files outside `~`, system units and launchd daemons. It does not change your steps, the AUR helper, or `makepkg`, which run their own commands. With `--root`, domus uses no root command. |
 | `merge` | `$DIFFPROG`, else `vimdiff` | The tool for [`domus merge`](commands.md#domus-merge). domus splits the line on spaces, without a shell and without quotes, and replaces `{live}` and `{repo}` with the two files. Both must appear. |
+| `commit` | `false` | After `fetch`, `merge` and `adopt`, commit the repository copies that the command wrote, with a message such as `domus fetch: ~/.config/kitty/kitty.conf`. domus runs `git add` and `git commit` on those paths only, so other staged or edited files stay out of the commit. It never pushes: run [`domus push`](commands.md#domus-push). If the config is not in a git repository, or git fails, domus warns and keeps the files. |
 
 ## Terms
 

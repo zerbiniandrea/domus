@@ -14,6 +14,7 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
 
+use super::commit::Written;
 use super::fetch::select;
 use crate::backend::{Cmd, CommandRunner};
 use crate::files::{
@@ -71,13 +72,21 @@ pub struct MergeInput<'a> {
     pub runner: &'a dyn CommandRunner,
 }
 
+/// What [`merge`] did.
+#[derive(Debug, Default)]
+pub struct Merged {
+    /// How many files were offered to the tool.
+    pub offered: usize,
+    /// The repo copies the tool changed.
+    pub written: Vec<Written>,
+}
+
 /// Opens the tool on each selected file whose repo copy and live file differ, records the
 /// live file as the base of each file whose repo copy changed, and saves the state.
-/// Returns how many files were offered to the tool.
 ///
 /// Without paths, only files in conflict are merged. A failing tool or a live file that
 /// changed during the merge stops there, with the state saved for the files before.
-pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<usize> {
+pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<Merged> {
     let Inspected { files, warnings } =
         inspect_all(input.modules, input.target, state, input.privileged)?;
     for w in &warnings {
@@ -101,11 +110,16 @@ pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> 
 
     let mut dirty = false;
     let mut result = Ok(());
+    let mut written = Vec::new();
     for (entry, i) in &todo {
         match merge_one(input, entry, i, out) {
             Ok(Some(live)) => {
                 state.record(&entry.tracked, live.hash());
                 dirty = true;
+                written.push(Written {
+                    tracked: entry.tracked.clone(),
+                    repo: entry.repo.clone(),
+                });
             }
             Ok(None) => {}
             Err(e) => {
@@ -122,7 +136,10 @@ pub fn merge(input: &MergeInput<'_>, state: &mut State, out: &mut dyn Write) -> 
             tracing::error!("{e:#}");
         }
     }
-    result.map(|()| todo.len())
+    result.map(|()| Merged {
+        offered: todo.len(),
+        written,
+    })
 }
 
 /// Why a selected file is not offered to the tool.
@@ -258,7 +275,7 @@ mod tests {
         paths: &[TrackedPath],
         tool: &str,
         runner: &dyn CommandRunner,
-    ) -> (Result<usize>, String, Status) {
+    ) -> (Result<Merged>, String, Status) {
         let order = w.order();
         let modules = enabled_modules(&w.config, &order).unwrap();
         let target = w.target();
@@ -297,7 +314,15 @@ mod tests {
         let w = diverged(Some("base\n"));
         let tool = writing_tool(&w, "live\\nrepo\\n");
         let (r, out, status) = run(&w, &[], &tool, &ProcessRunner);
-        assert_eq!(r.unwrap(), 1);
+        let merged = r.unwrap();
+        assert_eq!(merged.offered, 1);
+        assert_eq!(
+            merged.written,
+            [Written {
+                tracked: x(),
+                repo: w.config.dir.join("modules/m/files/home/.config/x")
+            }]
+        );
         insta::assert_snapshot!(out, @r"
         merging ~/.config/x (conflict): edit the repo copy, [CONFIG]/modules/m/files/home/.config/x
         ~/.config/x: merged into the repo, `domus apply` writes it
@@ -327,7 +352,7 @@ mod tests {
         let w = diverged(Some("base\n"));
         let fake = FakeRunner::new();
         let (r, out, status) = run(&w, &[], "tool {live} {repo}", &fake);
-        assert_eq!(r.unwrap(), 1);
+        assert_eq!(r.unwrap().offered, 1);
         assert!(
             out.ends_with("~/.config/x: repo copy unchanged, nothing merged\n"),
             "{out}"
@@ -353,12 +378,12 @@ mod tests {
         let w = diverged(Some("repo\n"));
         let fake = FakeRunner::new();
         let (r, out, _) = run(&w, &[], "tool {live} {repo}", &fake);
-        assert_eq!(r.unwrap(), 0);
+        assert_eq!(r.unwrap().offered, 0);
         assert_eq!(out, "");
         assert_eq!(fake.invocations(), []);
 
         let (r, _, _) = run(&w, &[x()], "tool {live} {repo}", &fake);
-        assert_eq!(r.unwrap(), 1);
+        assert_eq!(r.unwrap().offered, 1);
         assert_eq!(fake.invocations().len(), 1);
     }
 
@@ -368,7 +393,7 @@ mod tests {
         fs::remove_file(w.live_path(".config/x")).unwrap();
         let fake = FakeRunner::new();
         let (r, out, _) = run(&w, &[x()], "tool {live} {repo}", &fake);
-        assert_eq!(r.unwrap(), 0);
+        assert_eq!(r.unwrap().offered, 0);
         insta::assert_snapshot!(out, @"~/.config/x: live file missing, nothing to merge (`domus apply` writes it)");
         assert_eq!(fake.invocations(), []);
     }

@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 
+use super::commit::Written;
 use crate::files::{
     FileEntry, Inspection, Privileged, State, Status, tracked_from_live, write_repo,
 };
@@ -88,11 +89,15 @@ pub struct FetchInput<'a> {
 }
 
 /// Copies live-changed files (and, with `force`, conflicting ones) to the repo, records
-/// their new bases in `state` and saves it. Returns how many files were fetched.
+/// their new bases in `state` and saves it. Returns the repo copies written.
 ///
 /// Refuses (before writing anything) when a selected file is in conflict and `force` is
 /// off, and when a given path matches no tracked file.
-pub fn fetch(input: &FetchInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<usize> {
+pub fn fetch(
+    input: &FetchInput<'_>,
+    state: &mut State,
+    out: &mut dyn Write,
+) -> Result<Vec<Written>> {
     let inspected = inspect_all(input.modules, input.target, state, input.privileged)?;
     fetch_inspected(input, inspected, state, out)
 }
@@ -105,7 +110,7 @@ pub fn fetch_inspected(
     inspected: Inspected,
     state: &mut State,
     out: &mut dyn Write,
-) -> Result<usize> {
+) -> Result<Vec<Written>> {
     let Inspected { files, warnings } = inspected;
     for w in &warnings {
         writeln!(out, "warning: {w}")?;
@@ -131,7 +136,7 @@ pub fn fetch_inspected(
     }
 
     let mut dirty = false;
-    let mut fetched = 0;
+    let mut fetched = Vec::new();
     let mut result = Ok(());
     for (entry, i) in selected {
         let explicit = !input.paths.is_empty();
@@ -187,7 +192,10 @@ pub fn fetch_inspected(
             Ok(hash) => {
                 state.record(&entry.tracked, hash);
                 dirty = true;
-                fetched += 1;
+                fetched.push(Written {
+                    tracked: entry.tracked.clone(),
+                    repo: entry.repo.clone(),
+                });
             }
             Err(e) => {
                 result = Err(e);
@@ -244,7 +252,7 @@ mod tests {
         assert!(tracked_from_arg(&target, Path::new("/../.."), cwd).is_err());
     }
 
-    fn run(w: &World, paths: &[TrackedPath], force: bool) -> (Result<usize>, String) {
+    fn run(w: &World, paths: &[TrackedPath], force: bool) -> (Result<Vec<Written>>, String) {
         let order = w.order();
         let modules = enabled_modules(&w.config, &order).unwrap();
         let target = w.target();
@@ -287,7 +295,7 @@ mod tests {
         base(&w, "old\n");
 
         let (r, out) = run(&w, &[home(".config/app/a")], false);
-        assert_eq!(r.unwrap(), 1, "{out}");
+        assert_eq!(r.unwrap().len(), 1, "{out}");
         assert_eq!(fs::read_to_string(&ra).unwrap(), "new a\n");
         assert_eq!(fs::read_to_string(&rb).unwrap(), "old\n");
         let s = State::load(&w.target()).unwrap();
@@ -297,7 +305,7 @@ mod tests {
         );
 
         let (r, _) = run(&w, &[], false);
-        assert_eq!(r.unwrap(), 1);
+        assert_eq!(r.unwrap().len(), 1);
         assert_eq!(fs::read_to_string(&rb).unwrap(), "new b\n");
     }
 
@@ -322,13 +330,13 @@ mod tests {
         assert_eq!(fs::read_to_string(&ra).unwrap(), "repo\n");
 
         let (r, out) = run(&w, &[], true);
-        assert_eq!(r.unwrap(), 1);
+        assert_eq!(r.unwrap().len(), 1);
         assert!(out.contains("forced"));
         assert_eq!(fs::read_to_string(&ra).unwrap(), "live\n");
     }
 
     /// Inspects, runs `edit`, then fetches what was inspected.
-    fn run_stale(w: &World, edit: impl FnOnce()) -> (Result<usize>, String) {
+    fn run_stale(w: &World, edit: impl FnOnce()) -> (Result<Vec<Written>>, String) {
         let order = w.order();
         let modules = enabled_modules(&w.config, &order).unwrap();
         let target = w.target();

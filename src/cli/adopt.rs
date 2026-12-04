@@ -5,12 +5,22 @@ use std::io::Write;
 
 use anyhow::{Context as _, Result, bail};
 
+use super::commit::Written;
 use crate::files::adopt::{self, AdoptScan, Adoption};
 use crate::files::{
     FileContent, FileEntry, Privileged, State, Status, classify, live_path, module_repo_path,
     read_repo, write_repo,
 };
 use crate::model::{Module, Target, TrackedPath};
+
+/// What [`adopt`] did.
+#[derive(Debug, Default)]
+pub struct Adopted {
+    /// How many symlinks were (or, with `dry_run`, would be) replaced.
+    pub symlinks: usize,
+    /// The repo copies written for files missing from the repo.
+    pub written: Vec<Written>,
+}
 
 /// What [`adopt`] needs.
 pub struct AdoptInput<'a> {
@@ -110,9 +120,8 @@ fn owner<'a>(modules: &[&'a Module], tracked: &TrackedPath) -> Option<&'a Module
 
 /// Replaces the selected live symlinks with real files and syncs each new file with the
 /// repo: copied to the repo when missing there, base recorded when equal, reported when
-/// different (left as a conflict). Returns how many symlinks were (or, with `dry_run`,
-/// would be) replaced.
-pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<usize> {
+/// different (left as a conflict).
+pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> Result<Adopted> {
     let mut scanned = AdoptScan::default();
     for r in roots(input.modules, input.paths)? {
         adopt::scan(
@@ -129,7 +138,7 @@ pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> 
     let would = if input.dry_run { "would " } else { "" };
     let mut dirty = false;
     let mut result = Ok(());
-    let mut adopted = 0;
+    let mut adopted = Adopted::default();
     for a in &scanned.adoptions {
         writeln!(out, "{}", adopted_line(a, input.dry_run))?;
         if !input.dry_run
@@ -139,10 +148,13 @@ pub fn adopt(input: &AdoptInput<'_>, state: &mut State, out: &mut dyn Write) -> 
             result = Err(e);
             break;
         }
-        adopted += 1;
+        adopted.symlinks += 1;
         for (tracked, live) in a.files() {
             match sync_one(input, state, &tracked, live, would, out) {
-                Ok(recorded) => dirty |= recorded,
+                Ok(synced) => {
+                    dirty |= synced.recorded;
+                    adopted.written.extend(synced.written);
+                }
                 Err(e) => {
                     result = Err(e);
                     break;
@@ -183,7 +195,25 @@ fn adopted_line(a: &Adoption, dry_run: bool) -> String {
     )
 }
 
-/// Syncs one newly real file with the repo. Returns whether the state changed.
+/// What [`sync_one`] did.
+#[derive(Default)]
+struct Synced {
+    /// The state changed.
+    recorded: bool,
+    /// The repo copy written, when it was missing.
+    written: Option<Written>,
+}
+
+impl From<bool> for Synced {
+    fn from(recorded: bool) -> Self {
+        Self {
+            recorded,
+            written: None,
+        }
+    }
+}
+
+/// Syncs one newly real file with the repo.
 fn sync_one(
     input: &AdoptInput<'_>,
     state: &mut State,
@@ -191,9 +221,9 @@ fn sync_one(
     live: &FileContent,
     would: &str,
     out: &mut dyn Write,
-) -> Result<bool> {
+) -> Result<Synced> {
     let Some(module) = owner(input.modules, tracked) else {
-        return Ok(false);
+        return Ok(false.into());
     };
     let entry = FileEntry {
         module: module.name.clone(),
@@ -207,21 +237,27 @@ fn sync_one(
     let Some(repo) = repo else {
         writeln!(out, "{would}copy {tracked} into the repo ({})", module.name)?;
         if input.dry_run {
-            return Ok(false);
+            return Ok(false.into());
         }
         let hash = write_repo(&entry, live).with_context(|| format!("cannot fetch {tracked}"))?;
         state.record(tracked, hash);
-        return Ok(true);
+        return Ok(Synced {
+            recorded: true,
+            written: Some(Written {
+                tracked: tracked.clone(),
+                repo: entry.repo,
+            }),
+        });
     };
     let repo_hash = repo.hash();
     let base = state.base(tracked).cloned();
     match classify(Some(&repo_hash), Some(&live_hash), base.as_ref()) {
         Status::InSync => {
             if base.as_ref() == Some(&repo_hash) || input.dry_run {
-                return Ok(false);
+                return Ok(false.into());
             }
             state.record(tracked, repo_hash);
-            Ok(true)
+            Ok(true.into())
         }
         Status::Conflict { reason } => {
             writeln!(
@@ -230,7 +266,7 @@ fn sync_one(
                  {tracked}` or repo with `domus apply --force`",
                 module.name
             )?;
-            Ok(false)
+            Ok(false.into())
         }
         Status::RepoChanged => {
             writeln!(
@@ -238,7 +274,7 @@ fn sync_one(
                 "repo-changed {tracked} ({}): run `domus apply`",
                 module.name
             )?;
-            Ok(false)
+            Ok(false.into())
         }
         Status::LiveChanged => {
             writeln!(
@@ -246,7 +282,7 @@ fn sync_one(
                 "live-changed {tracked} ({}): run `domus fetch`",
                 module.name
             )?;
-            Ok(false)
+            Ok(false.into())
         }
     }
 }

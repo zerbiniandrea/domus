@@ -4,6 +4,7 @@
 //! changes or out-of-sync files; `1` errors (printed as `error: <cause chain>`).
 
 pub mod adopt;
+pub mod commit;
 pub mod fetch;
 pub mod forget;
 pub mod git;
@@ -454,6 +455,20 @@ impl Workspace {
         })
     }
 
+    /// With `commit = true`, commits the repo copies that `command` wrote.
+    fn commit(&self, command: &str, written: &[commit::Written]) -> Result<()> {
+        if !self.config.profile.commit {
+            return Ok(());
+        }
+        commit::commit(
+            &ProcessRunner,
+            &self.config.dir,
+            command,
+            written,
+            &mut io::stdout().lock(),
+        )
+    }
+
     /// Root access through the command that domus.toml chose.
     fn sudo(&self) -> Sudo {
         Sudo::new(&self.target.sudo)
@@ -582,9 +597,10 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
         &mut state,
         &mut io::stdout().lock(),
     )?;
-    if fetched == 0 {
+    if fetched.is_empty() {
         println!("Nothing to fetch.");
     }
+    ws.commit("fetch", &fetched)?;
     Ok(Outcome::Clean)
 }
 
@@ -598,7 +614,7 @@ fn cmd_merge(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
     let mut state = ws.state()?;
     let diffprog = std::env::var("DIFFPROG").ok();
     let tool = merge::tool_line(ws.config.profile.merge.as_deref(), diffprog.as_deref());
-    let offered = merge::merge(
+    let merged = merge::merge(
         &merge::MergeInput {
             modules: &modules,
             target: &ws.target,
@@ -610,9 +626,10 @@ fn cmd_merge(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
         &mut state,
         &mut io::stdout().lock(),
     )?;
-    if offered == 0 {
+    if merged.offered == 0 {
         println!("Nothing to merge.");
     }
+    ws.commit("merge", &merged.written)?;
     Ok(Outcome::Clean)
 }
 
@@ -660,9 +677,10 @@ fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool) -> Result<Outcome
         &mut state,
         &mut io::stdout().lock(),
     )?;
-    if adopted == 0 {
+    if adopted.symlinks == 0 {
         println!("Nothing to adopt.");
     }
+    ws.commit("adopt", &adopted.written)?;
     Ok(Outcome::Clean)
 }
 

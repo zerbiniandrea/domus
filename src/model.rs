@@ -421,6 +421,8 @@ pub struct Profile {
     /// The merge tool command line, with `{live}` and `{repo}`; `None` means `$DIFFPROG`,
     /// else `vimdiff`.
     pub merge: Option<String>,
+    /// Commit the repo copies that `fetch`, `merge` and `adopt` write.
+    pub commit: bool,
 }
 
 /// Everything loaded from a config directory.

@@ -17,6 +17,8 @@ pub(super) struct RawProfile {
     pub(super) aur_helper: Option<String>,
     pub(super) sudo: Option<String>,
     pub(super) merge: Option<String>,
+    #[serde(default)]
+    pub(super) commit: bool,
 }
 
 /// `module.toml`. The keys after `platform` are those a `[platform.<name>]` block also

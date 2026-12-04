@@ -99,7 +99,7 @@ Files in sync and enabled units are not listed. `--diff` or `-v` adds unified di
 
 ## domus push
 
-`domus push [<git push arguments>...]` runs `git push` in the config, from any folder. Arguments go to git unchanged, for example `domus push -u origin main` or `domus push --force-with-lease`. `push` does not commit: commit with git first.
+`domus push [<git push arguments>...]` runs `git push` in the config, from any folder. Arguments go to git unchanged, for example `domus push -u origin main` or `domus push --force-with-lease`. `push` does not commit: commit with git first, or set [`commit = true`](concepts.md#domustoml) so that `fetch`, `merge` and `adopt` commit what they write.
 
 ## domus status
 
@@ -113,6 +113,7 @@ Files in sync and enabled units are not listed. `--diff` or `-v` adds unified di
 - A tracked directory selects every tracked file under it. A path that selects no tracked file is an error.
 - If a selected file is in conflict, `fetch` copies nothing. `--force` copies the live side over the repository.
 - `fetch` does not touch repo-changed files.
+- With [`commit = true`](concepts.md#domustoml) in `domus.toml`, `fetch`, `merge` and `adopt` commit the repository copies that they wrote.
 
 ## domus merge
 

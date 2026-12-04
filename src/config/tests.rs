@@ -180,7 +180,7 @@ fn profile_unknown_key() {
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`, `merge`
+    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`, `merge`, `commit`
     ");
 }
 
@@ -208,6 +208,14 @@ fn profile_sudo() {
 
     let tmp = tree(&[("domus.toml", "sudo = \"doas -n\"")]);
     insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/domus.toml: `sudo`: "doas -n" must be a plain command name (no spaces or slashes), e.g. "doas" or "run0""#);
+}
+
+#[test]
+fn profile_commit() {
+    let tmp = tree(&[("domus.toml", "commit = true")]);
+    assert!(load(tmp.path(), Platform::Arch).unwrap().profile.commit);
+    let tmp = tree(&[("domus.toml", "")]);
+    assert!(!load(tmp.path(), Platform::Arch).unwrap().profile.commit);
 }
 
 #[test]
