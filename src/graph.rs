@@ -1,4 +1,4 @@
-//! Enabled module set and execution order. See DESIGN.md, "Resolution".
+//! Enabled module set and execution order. See docs/src/modules.md, "Order".
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

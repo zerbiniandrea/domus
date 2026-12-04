@@ -102,7 +102,7 @@ Plan: install 2 packages, write 1 file.
 into the repo. A package source is used wherever its tool exists; a `[platform.<name>]`
 block adds what only one platform needs. Modules can also enable services, ship their own
 unit files, require other modules and run steps at other points: see the
-[reference](docs/reference.md).
+[docs](https://zerbiniandrea.github.io/domus/).
 
 ## Commands
 
@@ -123,10 +123,9 @@ coding agents working in the folder know how to use domus.
 
 ## Documentation
 
-- [Reference](docs/reference.md): config format, every command,
-  [multiple platforms](docs/reference.md#multiple-platforms),
-  [migrating from GNU stow](docs/reference.md#migrating-from-gnu-stow)
-- [Design](DESIGN.md): the model and why it is this way
+- [Docs](https://zerbiniandrea.github.io/domus/) (sources in [docs/src](docs/src)): config format, every
+  command, [multiple platforms](https://zerbiniandrea.github.io/domus/platforms.html),
+  [migrating from GNU stow](https://zerbiniandrea.github.io/domus/stow.html)
 
 ## License
 

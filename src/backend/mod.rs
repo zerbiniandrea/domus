@@ -1,5 +1,5 @@
-//! Package backends, the unit backends and the step runner (see `DESIGN.md`, "Packages",
-//! "Units", "Steps").
+//! Package backends, the unit backends and the step runner (see
+//! docs/src/packages.md, units.md and steps.md).
 //!
 //! Every external program goes through a [`CommandRunner`], so tests can swap the real
 //! [`ProcessRunner`] for a scripted [`FakeRunner`] and assert exact command lines.

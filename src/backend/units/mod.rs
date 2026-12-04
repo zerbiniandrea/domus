@@ -1,5 +1,5 @@
 //! Unit backends: what a service manager means by a unit and how to drive it (see
-//! `DESIGN.md`, "Units").
+//! docs/src/units.md).
 //!
 //! Two traits, picked per [`UnitScope`]:
 //! - [`UnitNaming`] ([`naming`]): pure rules about unit files and names, used while

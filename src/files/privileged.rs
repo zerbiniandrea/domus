@@ -58,7 +58,9 @@ pub struct Sudo;
 /// The flavour of the command-line tools run under `sudo`: GNU on Linux, BSD on macOS.
 /// BSD `find` has no `-printf`, `install` no `-D` and `mv` no `-T`, so the BSD commands
 /// use `stat -f %p`, one `find -print0` per entry type, `mkdir -p` + `install` and
-/// `mv -h` instead.
+/// `mv -h` instead. Per-OS commands beat running domus itself under `sudo` (a hidden
+/// subcommand): Linux keeps its commands, no protocol between two domus processes is
+/// needed, and nothing has to trust the path of the running binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tools {
     Gnu,

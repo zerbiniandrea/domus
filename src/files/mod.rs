@@ -1,6 +1,5 @@
 //! Tracked files: path mapping, expansion, hashing, the state store, 3-way classification
-//! and the file operations behind `apply` / `fetch`. See DESIGN.md, "Tracked files" and
-//! "State".
+//! and the file operations behind `apply` / `fetch`. See docs/src/files.md.
 //!
 //! The typical flow for a caller (plan / apply / status / fetch):
 //!

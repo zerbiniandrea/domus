@@ -1,6 +1,6 @@
 //! `domus init`: start or register this machine's config, and where that registration lives.
 //!
-//! See DESIGN.md, "Config location" and "init".
+//! See docs/src/setup.md and the `domus init` section of docs/src/commands.md.
 
 use std::fs;
 use std::io::Write;
@@ -214,12 +214,56 @@ fn replace_block(text: &str, block: &str) -> Option<String> {
     Some(format!("{}{block}{}", &text[..start], &text[end..]))
 }
 
-/// The reference printed by `domus guide`.
-pub const GUIDE: &str = include_str!("../../docs/reference.md");
+/// The reference printed by `domus guide`: the guide pages of the docs site
+/// (docs/src/SUMMARY.md), in its order.
+pub const GUIDE: &str = concat!(
+    "# domus reference\n\n",
+    include_str!("../../docs/src/concepts.md"),
+    "\n",
+    include_str!("../../docs/src/setup.md"),
+    "\n",
+    include_str!("../../docs/src/config.md"),
+    "\n",
+    include_str!("../../docs/src/modules.md"),
+    "\n",
+    include_str!("../../docs/src/packages.md"),
+    "\n",
+    include_str!("../../docs/src/files.md"),
+    "\n",
+    include_str!("../../docs/src/units.md"),
+    "\n",
+    include_str!("../../docs/src/steps.md"),
+    "\n",
+    include_str!("../../docs/src/platforms.md"),
+    "\n",
+    include_str!("../../docs/src/commands.md"),
+    "\n",
+    include_str!("../../docs/src/leftovers.md"),
+    "\n",
+    include_str!("../../docs/src/stow.md"),
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_has_every_page_of_the_docs_site_in_order() {
+        let summary = include_str!("../../docs/src/SUMMARY.md");
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/src");
+        let mut rest = GUIDE;
+        for page in summary
+            .lines()
+            .filter_map(|l| l.split_once("](")?.1.strip_suffix(')'))
+            .filter(|p| *p != "introduction.md")
+        {
+            let text = fs::read_to_string(docs.join(page)).unwrap();
+            let at = rest
+                .find(&text)
+                .unwrap_or_else(|| panic!("{page} is missing from GUIDE or out of order"));
+            rest = &rest[at + text.len()..];
+        }
+    }
 
     struct Answers(Vec<bool>, Vec<String>);
 

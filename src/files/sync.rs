@@ -58,7 +58,7 @@ impl fmt::Display for Status {
 }
 
 /// Classifies a file from its repo hash `r`, live hash `l` and base hash `b`
-/// (`None` = missing / never synced), following the DESIGN.md table.
+/// (`None` = missing / never synced), following the table in docs/src/files.md.
 ///
 /// Both sides missing (only possible if files vanished after expansion) is `InSync`.
 pub fn classify(r: Option<&FileHash>, l: Option<&FileHash>, b: Option<&FileHash>) -> Status {

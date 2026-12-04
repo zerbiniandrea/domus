@@ -1,0 +1,10 @@
+[book]
+title = "domus"
+description = "Your machines, declared in modules."
+language = "en"
+src = "src"
+
+[output.html]
+site-url = "/domus/"
+git-repository-url = "https://github.com/zerbiniandrea/domus"
+edit-url-template = "https://github.com/zerbiniandrea/domus/edit/main/docs/{path}"

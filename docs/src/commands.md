@@ -1,0 +1,105 @@
+# Commands
+
+```sh
+domus init            # make the current folder the config of this machine
+domus guide           # print this guide
+domus plan            # show what apply would do
+domus plan --diff     # the same, with file diffs
+domus apply           # show the plan, ask, then apply it
+domus status          # files out of sync, and leftover files
+domus fetch           # copy files edited live into the repository
+domus forget /etc/x   # stop listing a leftover file, and keep it
+domus adopt -n        # list the stow symlinks that adopt would replace
+domus why kitty       # the modules that declare a module, package, path or unit
+```
+
+The usual loop: edit a file in place, `domus status` shows it as live-changed, `domus fetch` copies it into the repository, and you commit. Or edit the repository copy and run `domus apply`.
+
+## Global flags
+
+| Flag | Effect |
+|---|---|
+| `--root <dir>` | Applies to another root, for example `/mnt` from an install ISO. The default is `/`. The home folder is `$HOME` inside that root. macOS supports only `/`. |
+| `-v` | Shows diffs and info logs. `-vv` shows debug logs and `-vvv` trace logs. |
+
+Logs go to stderr. `DOMUS_LOG` overrides the log level with a tracing filter. Output has colors only when stdout is a terminal and `NO_COLOR` is not set.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success, or nothing to do. |
+| 2 | `plan` and `status` only: there are changes or files out of sync. |
+| 1 | An error, a refused conflict or a declined question. |
+
+## domus init
+
+`domus init [<dir>] [--yes] [--no-agents]` makes `<dir>` the config of this machine. The default is the current directory.
+
+- If `<dir>` has a `domus.toml`, `init` creates nothing. This is the case for a cloned config.
+- Otherwise, `init` asks to create a config, and asks to add an `AGENTS.md`. Then it creates `domus.toml`, `modules/` and the `AGENTS.md`. `--no-agents` skips the second question.
+- Then `init` registers `<dir>`. If another folder is registered, it asks before it switches.
+- `--yes` answers yes to all questions. Without a terminal, a question with the default yes counts as yes, and the switch question is an error.
+
+The `AGENTS.md` contains a block between `<!-- domus:begin ... -->` and `<!-- domus:end -->`. It tells coding agents which commands only read, what to ask the user before they run a command, and to read `domus guide`. If you run `init` again, it replaces only the block. A file without both markers stays as it is.
+
+## domus guide
+
+`domus guide` prints this guide for the installed version. It needs no config.
+
+## domus plan
+
+`domus plan [--diff] [--force]` shows what `apply` would do, phase by phase:
+
+- packages to install, for each source
+- files to write, live-changed files, conflicts and leftover files
+- steps that will run or are skipped, with the reason
+- reloads, restarts and units to enable
+
+Files in sync and enabled units are not listed. `--diff` or `-v` adds unified diffs. A line before the summary names the disabled modules, and a line after it names the modules for other platforms.
+
+`plan` exits with 2 if there are packages to install, files to write, units to enable, conflicts or an AUR helper to build. Steps, live-changed files and leftover files do not count, because `apply` does not change them or runs them every time.
+
+## domus apply
+
+`domus apply [--yes] [--force] [--diff]` shows the plan, asks `Proceed? [y/N]` and runs the phases. It does not ask when there is nothing to do. Without a terminal, `--yes` is necessary.
+
+- If there are conflicts, `apply` refuses. `--force` writes the repository side over them.
+- `apply` writes exactly the content that the plan shows. See [Sync](files.md#sync) for the check before each write.
+- `apply` stops at the first error. It saves the state of the files that it wrote.
+
+## domus status
+
+`domus status [--diff]` prints one line for each tracked file that is not in sync and for each leftover file, plus warnings about symlinks and special files. It prints nothing and exits with 0 when everything is in sync. Otherwise, it exits with 2.
+
+## domus fetch
+
+`domus fetch [<path>...] [--force]` copies live-changed files into the repository and records their bases.
+
+- A path can be `~/...`, absolute, or relative to the current directory. An absolute path is inside `--root`.
+- A tracked directory selects every tracked file under it. A path that selects no tracked file is an error.
+- If a selected file is in conflict, `fetch` copies nothing. `--force` copies the live side over the repository.
+- `fetch` does not touch repo-changed files.
+
+## domus forget
+
+`domus forget <path>... [--delete]` removes [leftover](leftovers.md) files from the state. Paths work as for `fetch`, and a directory selects every leftover under it. A path that selects no leftover is an error, and then `forget` changes nothing.
+
+With `--delete`, `forget` also deletes each live file, but only if its content and mode are still as domus last synced them. If one file changed, `forget` deletes nothing. Emptied folders stay.
+
+## domus adopt
+
+`domus adopt [<path>...] [--dry-run]` replaces symlinks under tracked paths with real files. See [Migrating from GNU stow](stow.md).
+
+## domus why
+
+`domus why <name>` shows what the config says about a name. It reads only the config, and it shows every platform.
+
+| Name | Output |
+|---|---|
+| a module | Its description, folder, status, platforms, order, packages, files, units and steps. |
+| a package | Each module that lists it, for each source. |
+| a unit | Each module that ships its file, a drop-in or its template, and each module that enables it. |
+| a path | Each module that tracks it, or a path above or under it. |
+
+A name that starts with `~` or `.`, or contains `/`, is a path. A module and a package can have the same name: then `why` shows both. A name that matches nothing is an error.

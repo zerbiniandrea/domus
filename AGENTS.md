@@ -1,93 +1,75 @@
 # AGENTS.md
 
-## What domus is
+domus is a CLI that describes one machine as a folder of modules and makes the machine match it: packages, tracked config files, systemd or launchd units, and shell steps.
 
-A CLI that describes one machine (Arch, Debian, Fedora, openSUSE or macOS) as a folder of
-modules and makes the machine match it: packages (pacman, AUR, apt, dnf, zypper,
-flatpak, Homebrew), tracked config files (copied, never symlinked, synced both ways with a
-3-way comparison), systemd or launchd units and shell steps.
+## Where behaviour is written
 
-- [DESIGN.md](DESIGN.md) is the spec: resolution, the sync table, exact command
-  behaviour, error messages. Read the relevant section before changing behaviour.
-- [docs/reference.md](docs/reference.md) is the user guide; [README.md](README.md) the
-  landing page.
+- `docs/src/` is the spec and the user guide. mdBook publishes it to GitHub Pages, and `domus guide` prints it. Before you change behaviour, read the page of that area.
+- The exact text of errors and output is in the code, and the snapshots and trycmd cases test it.
+- `README.md` is the landing page.
 
-A behaviour change updates the code, its tests, DESIGN.md and (if user-visible)
-docs/reference.md in the same change. If the README example or command list is
-affected, update it too.
+A behaviour change updates the code, its tests and the page in `docs/src/` in the same change. If the change affects the README example or command list, update the README too.
+
+To add a page, add it to `docs/src/SUMMARY.md` and to `GUIDE` in `src/cli/init.rs`, in the same order. A unit test fails if the two differ.
 
 ## Code map
 
 | Path | Responsibility |
 |---|---|
-| `src/model.rs` | Shared types (the contract between modules). |
-| `src/config/` | Parse/validate `domus.toml` and `module.toml` for every platform, discover modules, build the effective modules for the current one (`raw.rs` serde shapes, `validate.rs` rules, tests in `tests.rs`). |
-| `src/platform.rs` | Detect the platform (`<root>/etc/os-release`, or macOS). |
-| `src/graph.rs` | Enabled set and order. |
-| `src/files/` | Path mapping, expansion, hashing, state store, 3-way classification (`sync.rs`), file ops, sudo access (`privileged.rs`), symlink adoption (`adopt.rs`). |
-| `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`), real impls and fakes. |
-| `src/backend/units/` | Everything service-manager specific, picked per scope: `UnitNaming` (unit dirs, which unit a file belongs to, templates, restarted types) and `UnitBackend` (enable, reload, restart); systemd in `systemd.rs`, launchd in `launchd.rs`. |
-| `src/plan.rs` | Build the plan: pure data (`Plan`, per-phase items, `Summary`). |
-| `src/apply.rs` | Execute a plan, record and save the state. |
-| `src/cli/` | clap CLI, wiring, config lookup and exit codes (`mod.rs`), rendering (`render.rs`), `fetch`, `adopt`, `why`, `init` (registration, AGENTS.md block, `guide` text). |
-| `src/main.rs` | Entry point, calls `cli::main`. |
+| `src/model.rs` | Shared types: the contract between modules. |
+| `src/config/` | Parse and validate `domus.toml` and `module.toml` for every platform, discover modules, build the effective modules for the current platform. Serde shapes in `raw.rs`, rules in `validate.rs`, tests in `tests.rs`. |
+| `src/platform.rs` | Detect the platform. |
+| `src/graph.rs` | The enabled set and the order. |
+| `src/files/` | Path mapping, expansion, hashing, the state store, the 3-way classification (`sync.rs`), file operations, sudo access (`privileged.rs`) and symlink adoption (`adopt.rs`). |
+| `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`), real and fake. |
+| `src/backend/units/` | Everything specific to a service manager, picked for each scope: `UnitNaming` and `UnitBackend`, with systemd in `systemd.rs` and launchd in `launchd.rs`. |
+| `src/plan.rs` | Build the plan as pure data. |
+| `src/apply.rs` | Run a plan, then record and save the state. |
+| `src/cli/` | The clap CLI, config lookup and exit codes (`mod.rs`), rendering (`render.rs`), and the `fetch`, `adopt`, `why` and `init` commands. |
 
-Planning is pure: everything that touches the system goes through `CommandRunner` (shell
-commands) or the privileged-file layer, so it can be faked.
+Planning is pure. Everything that touches the system goes through `CommandRunner` (shell commands) or the privileged-file layer, so that tests can fake it.
 
 ## Rust conventions
 
-Lints are in `Cargo.toml` (`[lints]`): clippy pedantic plus `unwrap_used`, `use_self`,
-`allow_attributes_without_reason` and others, `unsafe_code` forbidden. Don't silence a
-lint to get green; if an `#[allow]`/`#[expect]` is truly needed, give it a `reason`.
+The lints are in `Cargo.toml` under `[lints]`: clippy pedantic plus `unwrap_used`, `use_self`, `allow_attributes_without_reason` and others, and `unsafe_code` is forbidden. Fix the code to satisfy a lint. If an `#[allow]` or `#[expect]` is necessary, give it a `reason`.
 
-- Errors: `anyhow::Result` at command boundaries, `thiserror` enums inside modules when
-  callers match on them. No `unwrap()`/`expect()` outside tests. Add `.context(...)` that
-  says what was being done. Error text is user-facing: follow the style in DESIGN.md
-  (say what is wrong and what to do, name the module and file).
-- Keep it simple and flat: early returns, small functions, owned types over lifetimes,
-  no abstraction that has one user, no dead code.
-- Comments say why, not what.
-- No new dependency without asking first.
-- Output is part of the interface: changes to `plan`/`status`/`why` text show up in
-  snapshots and trycmd cases, so make them deliberately.
+- Use `anyhow::Result` at command boundaries, and `thiserror` enums inside modules when callers match on them.
+- Use no `unwrap()` or `expect()` outside tests. Add a `.context(...)` that says what domus was doing.
+- Keep the code flat: early returns, small functions, owned types over lifetimes, no abstraction with one user, no dead code.
+- Write comments that say why, not what.
+- Ask the user before you add a dependency.
+
+## User-facing text
+
+Error text and command output are part of the interface. A change to the `plan`, `status` or `why` text changes snapshots and trycmd cases, so make it on purpose.
+
+An error message says what is wrong and what to do. It names the module and the file, and the full key of a config value, for example ``…/modules/kitty/module.toml: `platform.debian.files.track[0]`: …``. If an old config format causes the error, the message tells the new form.
 
 ## Tests
 
-Tests never touch the real system: no real `pacman`, `systemctl`, `sudo` or `$HOME`.
+Tests never touch the real system: no real `pacman`, `systemctl`, `sudo` or `$HOME`. Every behaviour change or bug fix gets a test. For a bug fix, the test fails without the fix.
 
-- **Unit tests** live in `#[cfg(test)] mod tests` at the bottom of the file
-  (`src/config/tests.rs` for config). Command execution is faked with `FakeRunner`
-  (`src/backend/runner.rs`: scripted outputs, records calls, `has_program`); sudo file
-  access with `FakePrivileged` (`src/files/testutil.rs`). Everything runs against a temp
-  dir as `--root`.
-- **CLI tests** in `tests/cli.rs` (assert_cmd + insta) start from fixture trees in
-  `tests/fixtures/` (`Env::standard()`); per-test edits stay in Rust next to the
-  assertions. See `tests/fixtures/README.md`.
-- **trycmd cases** in `tests/cmd/<case>.toml` (+ `.stdout`/`.stderr`/`.in`), registered in
-  `tests/cmd.rs`: one binary run per case, mostly config errors. Prefer these for "this
-  input prints that".
-- **Snapshots** (insta): review every changed snapshot; never commit `*.pending-snap` or
-  `*.snap.new` (gitignored). Without `cargo-insta`, `INSTA_UPDATE=always cargo test`
-  rewrites them; check the diff before keeping it.
+| Kind | Where | Use |
+|---|---|---|
+| Unit tests | `#[cfg(test)] mod tests` at the bottom of the file, `src/config/tests.rs` for config | Logic. `FakeRunner` (`src/backend/runner.rs`) fakes commands, `FakePrivileged` (`src/files/testutil.rs`) fakes sudo file access, and a temp folder is the `--root`. |
+| CLI tests | `tests/cli.rs` (assert_cmd and insta) | Flows that start from the fixture trees in `tests/fixtures/`. Per-test edits stay in Rust next to the assertions. See `tests/fixtures/README.md`. |
+| trycmd cases | `tests/cmd/<case>.toml` with `.stdout`, `.stderr` and `.in`, registered in `tests/cmd.rs` | One binary run for each case, mostly config errors: "this input prints that". |
 
-Every behaviour change or bug fix gets a test; a bug fix gets one that fails without it.
+Review every changed insta snapshot. Do not commit `*.pending-snap` or `*.snap.new`. Without `cargo-insta`, `INSTA_UPDATE=always cargo test` rewrites the snapshots: read the diff before you keep it.
 
-## Before calling a task done
+## Before a task is done
 
-Run what CI runs:
+Run what CI runs. The task is done when all of these pass:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-features      # CI uses cargo nextest; same tests
-cargo deny check                        # when dependencies changed (needs cargo-deny)
+cargo test --locked --all-features      # CI uses cargo nextest, with the same tests
+cargo deny check                        # when dependencies changed, needs cargo-deny
 ```
 
-All must pass. To try the binary on this machine: `cargo install --path . --locked`.
+If you changed `docs/`, also run `mdbook build docs` when mdBook is installed. To try the binary on this machine, run `cargo install --path . --locked`.
 
 ## Commits
 
-Conventional Commits without emoji: `type(scope): description`, e.g.
-`fix(files): keep the mode on adopt`. Scope is usually the module touched (`config`,
-`files`, `plan`, `cli`, …). No co-author lines.
+Use Conventional Commits without emoji: `type(scope): description`, for example `fix(files): keep the mode on adopt`. The scope is usually the module that the change touches, for example `config`, `files`, `plan` or `cli`. Add no co-author lines.

@@ -1,5 +1,5 @@
 //! Building the plan: everything `apply` would do, as plain data (no I/O beyond the
-//! queries needed to compute it, no rendering). See DESIGN.md, "Commands".
+//! queries needed to compute it, no rendering). See docs/src/commands.md.
 //!
 //! The plan is computed per phase (`packages → files → system → units → session`) and,
 //! within a phase, per module in resolved order. Rendering lives in the CLI; execution in

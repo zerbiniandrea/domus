@@ -1,5 +1,5 @@
 //! `adopt`: replace live symlinks (a GNU stow farm) at or under tracked paths with real
-//! copies of what they point to. See DESIGN.md, "domus adopt".
+//! copies of what they point to. See docs/src/stow.md.
 //!
 //! Two steps, so that `--dry-run` shows exactly what would happen:
 //!

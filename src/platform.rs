@@ -1,4 +1,4 @@
-//! Detect the platform domus runs on. See DESIGN.md, "Platforms".
+//! Detect the platform domus runs on. See docs/src/platforms.md.
 
 use std::fs;
 use std::io;

@@ -1,6 +1,6 @@
 //! domus: declarative system and dotfiles manager for a single Arch Linux machine.
 //!
-//! See `DESIGN.md` for the model; `model` holds the shared types. The flow of a run:
+//! See `docs/src/` for the behaviour; `model` holds the shared types. The flow of a run:
 //! [`platform::detect`] → [`config::load`] → [`graph::resolve`] → [`plan::build`] →
 //! render ([`cli`]) → [`apply::execute`].
 
