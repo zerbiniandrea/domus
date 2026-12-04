@@ -1,6 +1,6 @@
 # An enabled module requires a module with `disabled = true`.
-args = "--root root plan"
+args = "--root ../root plan"
 status.code = 1
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "bad-config-requires-disabled.in/cfg"
 fs.sandbox = true

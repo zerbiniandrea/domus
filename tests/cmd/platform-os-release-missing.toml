@@ -1,6 +1,6 @@
 # The target root has no etc/os-release: the platform cannot be detected.
-args = "--root root plan"
+args = "--root ../root plan"
 status.code = 1
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "platform-os-release-missing.in/cfg"
 fs.sandbox = true

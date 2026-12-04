@@ -1,4 +1,4 @@
-error: invalid [CWD]/cfg/domus.toml: TOML parse error at line 1, column 14
+error: invalid [CWD]/domus.toml: TOML parse error at line 1, column 14
   |
 1 | aur_helper = 3
   |              ^

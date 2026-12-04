@@ -1,6 +1,0 @@
-# --config pointing nowhere (the root is fine: it is checked first).
-args = "--config /nonexistent/domus-config --root root plan"
-status.code = 1
-env.inherit = false
-fs.base = "../fixtures/standard"
-fs.sandbox = true

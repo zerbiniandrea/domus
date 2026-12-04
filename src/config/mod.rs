@@ -33,7 +33,10 @@ const PAYLOAD_DIRS: [&str; 2] = [FILES_DIR, UNITS_DIR];
 /// Why a config directory could not be loaded.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// The config directory itself is missing or unreadable.
+    /// No `domus.toml` at the config directory (or no directory at all).
+    #[error("no domus config at {} (no {PROFILE_FILE} there)", dir.display())]
+    NoConfig { dir: PathBuf },
+    /// The config directory itself is unreadable.
     #[error("cannot access config directory {}", path.display())]
     ConfigDir {
         path: PathBuf,
@@ -218,15 +221,26 @@ fn fmt_aur_modules(modules: &[ModuleName]) -> String {
 /// `<dir>/modules/` (a missing `modules/` means no modules). All paths in the result are
 /// absolute, rooted at the canonicalized `dir`.
 pub fn load(dir: &Path, platform: Platform) -> Result<Config, ConfigError> {
-    let dir = dir
-        .canonicalize()
-        .map_err(|source| ConfigError::ConfigDir {
-            path: dir.to_path_buf(),
-            source,
-        })?;
+    let no_config = || ConfigError::NoConfig {
+        dir: dir.to_path_buf(),
+    };
+    let dir = dir.canonicalize().map_err(|source| {
+        if source.kind() == io::ErrorKind::NotFound {
+            no_config()
+        } else {
+            ConfigError::ConfigDir {
+                path: dir.to_path_buf(),
+                source,
+            }
+        }
+    })?;
 
     let profile_path = dir.join(PROFILE_FILE);
-    let profile = validate::profile(&profile_path, parse_profile(&profile_path)?)?;
+    let raw_profile = parse_profile(&profile_path).map_err(|err| match err {
+        ConfigError::Read { source, .. } if source.kind() == io::ErrorKind::NotFound => no_config(),
+        err => err,
+    })?;
+    let profile = validate::profile(&profile_path, raw_profile)?;
 
     let mut modules = BTreeMap::new();
     for (name, module_dir) in discover(&dir.join(MODULES_DIR))? {

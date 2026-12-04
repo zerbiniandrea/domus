@@ -1,1 +1,1 @@
-error: [CWD]/cfg/modules/kitty/module.toml: `platform.macos.packages.flatpak`: macos has no flatpak (sources there: brew, cask)
+error: [CWD]/modules/kitty/module.toml: `platform.macos.packages.flatpak`: macos has no flatpak (sources there: brew, cask)

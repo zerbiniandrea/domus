@@ -6,6 +6,7 @@
 pub mod adopt;
 pub mod fetch;
 pub mod forget;
+pub mod init;
 pub mod render;
 pub mod why;
 
@@ -14,11 +15,12 @@ use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
 use clap::{ArgAction, Parser, Subcommand};
 
 use crate::apply::{self, ApplyContext};
 use crate::backend::ProcessRunner;
+use crate::config::{ConfigError, PROFILE_FILE};
 use crate::files::{State, Sudo, find_leftovers};
 use crate::model::{Config, ModuleName, Target};
 use crate::plan::{self, PlanInput, enabled_modules, inspect_all};
@@ -28,10 +30,6 @@ use render::RenderOptions;
 #[derive(Debug, Parser)]
 #[command(name = "domus", version, propagate_version = true)]
 pub struct Cli {
-    /// Config directory [default: ~/dotfiles]
-    #[arg(long, global = true, env = "DOMUS_CONFIG", value_name = "DIR")]
-    pub config: Option<PathBuf>,
-
     /// Root of the target system; the home directory is $HOME inside it
     #[arg(long, global = true, value_name = "DIR", default_value = "/")]
     pub root: PathBuf,
@@ -104,6 +102,21 @@ pub enum Command {
         #[arg(long)]
         delete: bool,
     },
+    /// Make a folder this machine's config: create it if it has no domus.toml, then
+    /// register it
+    Init {
+        /// The config folder [default: the current directory]
+        dir: Option<PathBuf>,
+        /// Do not ask: create the config and its AGENTS.md, switch from another registered
+        /// one
+        #[arg(short, long)]
+        yes: bool,
+        /// Do not offer an AGENTS.md (instructions for coding agents)
+        #[arg(long)]
+        no_agents: bool,
+    },
+    /// Print the reference for this version of domus
+    Guide,
     /// Explain a module, a package or a tracked path from the config
     Why {
         /// A module name, a package name, or a path (~/…, absolute, or relative)
@@ -180,7 +193,24 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .context("HOME is not set")?;
-    let ws = Workspace::load(cli, &home)?;
+    let target = target(cli, &home)?;
+    let cwd = std::env::current_dir().context("cannot get the current directory")?;
+    match &cli.command {
+        Command::Init {
+            dir,
+            yes,
+            no_agents,
+        } => return cmd_init(&target, &cwd, dir.as_deref(), *yes, *no_agents),
+        Command::Guide => {
+            print!("{}", init::GUIDE);
+            return Ok(Outcome::Clean);
+        }
+        _ => {}
+    }
+    let ws = Workspace::load(target, &cwd)?;
+    if let Some(note) = ws.note.as_ref().filter(|_| cli.command.writes()) {
+        eprintln!("note: {note}");
+    }
     let color = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let opts = |diff: bool| RenderOptions {
         color,
@@ -194,6 +224,119 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
         Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
+        Command::Init { .. } | Command::Guide => unreachable!("handled above"),
+    }
+}
+
+impl Command {
+    /// Whether the command writes files or the state, so a config other than the
+    /// registered one deserves a note.
+    fn writes(&self) -> bool {
+        matches!(
+            self,
+            Self::Apply { .. } | Self::Fetch { .. } | Self::Adopt { .. } | Self::Forget { .. }
+        )
+    }
+}
+
+/// The target from `--root` and `$HOME`.
+fn target(cli: &Cli, home: &Path) -> Result<Target> {
+    if !home.is_absolute() {
+        bail!("HOME must be an absolute path, got {}", home.display());
+    }
+    let root = cli
+        .root
+        .canonicalize()
+        .with_context(|| format!("cannot access root {}", cli.root.display()))?;
+    if !root.is_dir() {
+        bail!("root {} is not a directory", root.display());
+    }
+    Ok(Target {
+        root,
+        home: home.to_path_buf(),
+    })
+}
+
+/// Where the config is: the nearest folder from `cwd` up that has a `domus.toml`, else the
+/// one registered by `domus init`. Also returns a note when the config found is another
+/// than the registered one.
+fn locate(target: &Target, cwd: &Path) -> Result<(PathBuf, Option<String>)> {
+    let registered = init::registered(target)?;
+    let Some(found) = cwd.ancestors().find(|d| d.join(PROFILE_FILE).is_file()) else {
+        let Some(dir) = registered else {
+            bail!(
+                "no domus config here and none set up for this machine: run `domus init` in \
+                 your config folder (or in an empty one to start a config)"
+            );
+        };
+        return Ok((dir, None));
+    };
+    let found = found
+        .canonicalize()
+        .with_context(|| format!("cannot access config directory {}", found.display()))?;
+    // The state is per machine: syncing it against another config than the usual one
+    // is worth saying.
+    let note = registered
+        .filter(|reg| reg.canonicalize().ok().as_ref() != Some(&found))
+        .map(|reg| {
+            format!(
+                "using the config in {}, not this machine's registered config {}",
+                found.display(),
+                reg.display()
+            )
+        });
+    Ok((found, note))
+}
+
+fn cmd_init(
+    target: &Target,
+    cwd: &Path,
+    dir: Option<&Path>,
+    yes: bool,
+    no_agents: bool,
+) -> Result<Outcome> {
+    let dir = dir.map_or_else(|| cwd.to_path_buf(), |d| cwd.join(d));
+    init::init(
+        &init::InitInput {
+            target,
+            dir: &dir,
+            agents: !no_agents,
+        },
+        &mut TerminalAsk { yes },
+        &mut io::stdout().lock(),
+    )?;
+    Ok(Outcome::Clean)
+}
+
+/// Asks on the terminal; with `--yes`, or without a terminal, takes the default unless
+/// that declines (then stdin must be a terminal or `--yes` given).
+struct TerminalAsk {
+    yes: bool,
+}
+
+impl init::Ask for TerminalAsk {
+    fn ask(&mut self, question: &str, default: bool) -> Result<bool> {
+        if self.yes {
+            return Ok(true);
+        }
+        if !io::stdin().is_terminal() {
+            if default {
+                return Ok(true);
+            }
+            bail!("{question}\nstdin is not a terminal; pass --yes to answer yes");
+        }
+        let hint = if default { "[Y/n]" } else { "[y/N]" };
+        print!("{question} {hint} ");
+        io::stdout().flush().context("cannot write output")?;
+        let mut answer = String::new();
+        io::stdin()
+            .lock()
+            .read_line(&mut answer)
+            .context("cannot read the answer")?;
+        Ok(match answer.trim().to_ascii_lowercase().as_str() {
+            "" => default,
+            a => matches!(a, "y" | "yes"),
+        })
     }
 }
 
@@ -202,32 +345,29 @@ struct Workspace {
     config: Config,
     order: Vec<ModuleName>,
     target: Target,
+    /// Said before a writing command when the config is not the registered one.
+    note: Option<String>,
 }
 
 impl Workspace {
-    fn load(cli: &Cli, home: &Path) -> Result<Self> {
-        if !home.is_absolute() {
-            bail!("HOME must be an absolute path, got {}", home.display());
-        }
-        let root = cli
-            .root
-            .canonicalize()
-            .with_context(|| format!("cannot access root {}", cli.root.display()))?;
-        if !root.is_dir() {
-            bail!("root {} is not a directory", root.display());
-        }
-        let platform = crate::platform::detect(&root)?;
-        let config_dir = cli.config.clone().unwrap_or_else(|| home.join("dotfiles"));
-        let config = crate::config::load(&config_dir, platform)?;
+    fn load(target: Target, cwd: &Path) -> Result<Self> {
+        let platform = crate::platform::detect(&target.root)?;
+        let (config_dir, note) = locate(&target, cwd)?;
+        let registration = init::registration_path(&target)?;
+        let config = crate::config::load(&config_dir, platform).map_err(|err| match err {
+            ConfigError::NoConfig { .. } => anyhow!(
+                "{err}: it is this machine's registered config ({}): clone your config back \
+                 there, or run `domus init` in the folder it moved to",
+                registration.display()
+            ),
+            err => err.into(),
+        })?;
         let order = crate::graph::resolve(&config)?;
-        let target = Target {
-            root,
-            home: home.to_path_buf(),
-        };
         Ok(Self {
             config,
             order,
             target,
+            note,
         })
     }
 

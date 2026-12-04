@@ -1,6 +1,6 @@
 # The old `packages` array form gets a pointer to the `[packages]` table.
-args = "--root root plan"
+args = "--root ../root plan"
 status.code = 1
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "bad-config-module-packages.in/cfg"
 fs.sandbox = true

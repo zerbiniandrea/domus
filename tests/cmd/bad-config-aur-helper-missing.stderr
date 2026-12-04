@@ -1,1 +1,1 @@
-error: [CWD]/cfg/domus.toml: modules `docker`, `toolchains` list AUR packages: set `aur_helper` in domus.toml (e.g. "paru" or "yay")
+error: [CWD]/domus.toml: modules `docker`, `toolchains` list AUR packages: set `aur_helper` in domus.toml (e.g. "paru" or "yay")

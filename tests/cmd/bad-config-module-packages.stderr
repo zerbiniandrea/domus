@@ -1,1 +1,1 @@
-error: [CWD]/cfg/modules/kitty/module.toml: `packages` is now a table: [packages] pacman = [...], aur = [...], flatpak = [...]
+error: [CWD]/modules/kitty/module.toml: `packages` is now a table: [packages] pacman = [...], aur = [...], flatpak = [...]

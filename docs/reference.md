@@ -2,10 +2,30 @@
 
 Configuration, commands and migration details. For the model and its rationale see [DESIGN.md](../DESIGN.md).
 
+## Setting up
+
+The config is a folder anywhere, e.g. `~/domus`, usually a git repo. On a new machine:
+
+```sh
+git clone <your repo> ~/domus && cd ~/domus
+domus init            # make it this machine's config
+domus plan            # then apply
+```
+
+To start from nothing, run `domus init` in an empty folder (or `domus init ~/domus`): it
+creates `domus.toml` and `modules/`, and offers an `AGENTS.md` telling coding agents working
+in the folder how to use domus (`--no-agents` not to ask). For Claude Code, add a
+`CLAUDE.md` containing `@AGENTS.md`. Rerunning `domus init` later refreshes
+the domus section of `AGENTS.md` and leaves the rest of it alone.
+
+Every command uses the config of the folder it runs in (or above it), else the one `domus
+init` registered, so after `init` domus works from anywhere. `domus guide` prints this
+reference for the installed version.
+
 ## Config layout
 
 ```
-~/dotfiles/
+~/domus/
 ├── domus.toml
 └── modules/
     ├── kitty/
@@ -93,6 +113,8 @@ is module `kitty`).
 ## Commands
 
 ```sh
+domus init            # make the current folder this machine's config (creating it if needed)
+domus guide           # print this reference
 domus plan            # what apply would do (exit 0: nothing, 2: changes)
 domus plan --diff     # … with unified diffs of files
 domus apply           # show the plan, confirm, execute
@@ -108,7 +130,7 @@ domus why ~/.config/kitty/kitty.conf   # which module tracks it
 domus why backup@wow.timer             # which module ships its unit file / enables it
 ```
 
-Global flags: `--config <dir>` (or `DOMUS_CONFIG`, default `~/dotfiles`), `--root <dir>`
+Global flags: `--root <dir>`
 (operate on another root, e.g. `/mnt` from an install ISO; default `/`), `-v` (diffs and
 more logs; repeat for more).
 

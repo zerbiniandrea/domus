@@ -1,7 +1,7 @@
 # `plan` on the shared standard fixture: two new files, exit 2.
-args = "--root root plan"
+args = "--root ../root plan"
 status.code = 2
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "../fixtures/standard/cfg"
 fs.base = "../fixtures/standard"
 fs.sandbox = true

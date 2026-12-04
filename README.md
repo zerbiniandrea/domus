@@ -58,8 +58,10 @@ cargo install --git https://github.com/zerbiniandrea/domus --locked
 
 ## Quick start
 
+`domus init` in a folder (say `~/domus`) creates the config and makes it this machine's:
+
 ```
-~/dotfiles/
+~/domus/
 ├── domus.toml                 # machine settings, e.g. aur_helper = "paru"
 └── modules/
     └── terminal/
@@ -111,9 +113,13 @@ domus status        # tracked files out of sync, files left behind
 domus fetch         # copy live edits back into the repo
 domus why kitty     # which module owns a package, file or unit
 domus adopt         # replace stow symlinks with real files
+domus init          # make this folder the machine's config
+domus guide         # the full reference, for this version
 ```
 
-The config lives in `~/dotfiles` by default (`--config` or `DOMUS_CONFIG` to change it).
+The config is any folder: `domus init` in it (or in an empty one, to start) makes it this
+machine's config, and domus then works from anywhere. It can also write an `AGENTS.md` so
+coding agents working in the folder know how to use domus.
 
 ## Documentation
 

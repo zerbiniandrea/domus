@@ -1,5 +1,5 @@
 # `status` when the live file already matches the repo copy (no state yet): silent, exit 0.
-args = "--root root status"
+args = "--root ../root status"
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "status-in-sync.in/cfg"
 fs.sandbox = true

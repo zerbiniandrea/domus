@@ -1,7 +1,7 @@
 # `domus why git` on the why fixture (package).
-args = "--root root why git"
+args = "--root ../root why git"
 status.code = 0
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "../fixtures/why/cfg"
 fs.base = "../fixtures/why"
 fs.sandbox = true

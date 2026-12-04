@@ -1,6 +1,6 @@
 # The old module key `why` gets a pointer to `description`, not a bare "unknown field".
-args = "--root root plan"
+args = "--root ../root plan"
 status.code = 1
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "bad-config-module-why.in/cfg"
 fs.sandbox = true

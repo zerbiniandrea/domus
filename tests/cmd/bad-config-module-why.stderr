@@ -1,1 +1,1 @@
-error: [CWD]/cfg/modules/kitty/module.toml: `why` was renamed to `description`
+error: [CWD]/modules/kitty/module.toml: `why` was renamed to `description`

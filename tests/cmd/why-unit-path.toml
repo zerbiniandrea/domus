@@ -1,7 +1,7 @@
 # `domus why /etc/systemd/system`: a directory above a module's unit file.
-args = "--root root why /etc/systemd/system"
+args = "--root ../root why /etc/systemd/system"
 status.code = 0
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "../fixtures/why/cfg"
 fs.base = "../fixtures/why"
 fs.sandbox = true

@@ -4,7 +4,8 @@ Real file trees used by the CLI tests, so a test config can be read (and run by 
 files instead of Rust strings. Each fixture is a whole test world laid out like the temp
 dir the tests run in:
 
-- `cfg/` — the domus config (`DOMUS_CONFIG`): `domus.toml` and `modules/`.
+- `cfg/` — the domus config: `domus.toml` and `modules/`. Tests run domus from inside it
+  (`fs.cwd` in trycmd cases, `current_dir` in `tests/cli.rs`), which is how it is found.
 - `root/` — the target passed as `--root`; `root/home/me` is `$HOME` (`HOME=/home/me`).
 
 `.keep` files only exist so git keeps empty directories; both harnesses skip them.

@@ -110,7 +110,7 @@ impl Env {
         cmd.env_clear()
             .env("HOME", HOME)
             .env("PATH", "/usr/bin:/bin")
-            .env("DOMUS_CONFIG", self.path("cfg"))
+            .current_dir(self.path("cfg"))
             .arg("--root")
             .arg(self.path("root"))
             .args(args);

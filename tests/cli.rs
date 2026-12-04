@@ -77,11 +77,16 @@ impl Env {
     }
 
     fn domus(&self, args: &[&str]) -> Command {
+        self.domus_in("cfg", args)
+    }
+
+    /// `domus` run from `cwd` (relative to the temp dir).
+    fn domus_in(&self, cwd: &str, args: &[&str]) -> Command {
         let mut cmd = cargo_bin_cmd!("domus");
         cmd.env_clear()
             .env("HOME", HOME)
             .env("PATH", "/usr/bin:/bin")
-            .env("DOMUS_CONFIG", self.path("cfg"))
+            .current_dir(self.path(cwd))
             .arg("--root")
             .arg(self.path("root"))
             .args(args);
@@ -91,6 +96,17 @@ impl Env {
     /// stdout of a run, with the temp dir replaced by `[TMP]`.
     fn stdout(&self, args: &[&str], code: i32) -> String {
         let out = self.domus(args).assert().code(code).get_output().clone();
+        self.filter(&String::from_utf8(out.stdout).unwrap())
+    }
+
+    /// Like [`Self::stdout`], run from `cwd`.
+    fn stdout_in(&self, cwd: &str, args: &[&str], code: i32) -> String {
+        let out = self
+            .domus_in(cwd, args)
+            .assert()
+            .code(code)
+            .get_output()
+            .clone();
         self.filter(&String::from_utf8(out.stdout).unwrap())
     }
 
@@ -397,7 +413,7 @@ fn expansion_warnings_are_shown_once() {
             .env_clear()
             .env("HOME", HOME)
             .env("PATH", "/usr/bin:/bin")
-            .env("DOMUS_CONFIG", p("cfg"))
+            .current_dir(p("cfg"))
             .arg("--root")
             .arg(p("root"))
             .args(args)
@@ -412,4 +428,112 @@ fn expansion_warnings_are_shown_once() {
         );
         assert_eq!(all.matches(needle).count(), 1, "domus {args:?}:\n{all}");
     }
+}
+
+#[test]
+fn init_creates_registers_and_is_found_from_anywhere() {
+    let env = Env::new();
+    fs::create_dir_all(env.path("new")).unwrap();
+    // stdin is not a terminal: both questions default to yes, so none is asked.
+    let out = env
+        .domus_in("new", &["init"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    insta::assert_snapshot!(env.filter(&String::from_utf8(out.stdout).unwrap()), @r"
+    created [TMP]/new/domus.toml
+    created [TMP]/new/AGENTS.md
+    this machine's config is now [TMP]/new
+    next: add a module under modules/ (`domus guide` explains how), then run `domus plan`
+    ");
+    assert!(env.read("new/AGENTS.md").contains("`domus guide`"));
+    // The registration lives in the target's home, never the real one.
+    let reg = env.read("root/home/me/.config/domus/config.toml");
+    assert!(reg.contains("/new\""), "{reg}");
+
+    // From outside any config, the registered one is used.
+    insta::assert_snapshot!(env.stdout_in("root", &["plan"], 0), @"Nothing to do.");
+
+    // A registered config that is gone says what to do.
+    fs::remove_dir_all(env.path("new")).unwrap();
+    let out = env
+        .domus_in("root", &["plan"])
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    insta::assert_snapshot!(env.filter(&String::from_utf8(out.stderr).unwrap()), @"error: no domus config at [TMP]/new (no domus.toml there): it is this machine's registered config ([TMP]/root/home/me/.config/domus/config.toml): clone your config back there, or run `domus init` in the folder it moved to");
+}
+
+#[test]
+fn init_in_an_existing_config_only_registers() {
+    let env = Env::standard();
+    let before = fs::read_dir(env.path("cfg")).unwrap().count();
+    env.domus(&["init", "--no-agents"]).assert().success();
+    assert_eq!(fs::read_dir(env.path("cfg")).unwrap().count(), before);
+    insta::assert_snapshot!(env.stdout_in("root", &["plan"], 2), @r"
+    files
+      + /etc/hostname (base): new, mode 644
+      + ~/.config/kitty/kitty.conf (kitty): new, mode 644
+
+    Plan: write 2 files.
+    ");
+}
+
+#[test]
+fn init_does_not_switch_configs_without_a_yes() {
+    let env = Env::standard();
+    env.domus(&["init"]).assert().success();
+    env.write("other/domus.toml", "");
+    env.domus_in("other", &["init"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("pass --yes to answer yes"));
+    env.domus_in("other", &["init", "--yes"]).assert().success();
+    assert!(
+        env.read("root/home/me/.config/domus/config.toml")
+            .contains("/other\"")
+    );
+}
+
+#[test]
+fn the_config_is_found_from_a_subfolder() {
+    let env = Env::standard();
+    insta::assert_snapshot!(env.stdout_in("cfg/modules/kitty", &["status"], 2), @r"
+    repo-changed  /etc/hostname (base)
+    repo-changed  ~/.config/kitty/kitty.conf (kitty)
+    ");
+}
+
+#[test]
+fn another_config_than_the_registered_one_gets_a_note_when_writing() {
+    let env = Env::standard();
+    env.write("other/domus.toml", "");
+    env.domus_in("other", &["init"]).assert().success();
+    // Read-only commands stay quiet; writing ones say which config they use.
+    env.domus(&["plan"]).assert().code(2).stderr("");
+    let out = env
+        .domus(&["apply", "--yes"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    insta::assert_snapshot!(env.filter(&String::from_utf8(out.stderr).unwrap()), @"note: using the config in [TMP]/cfg, not this machine's registered config [TMP]/other");
+}
+
+#[test]
+fn guide_prints_the_reference_without_a_config() {
+    let env = Env::new();
+    let out = env
+        .domus_in("root", &["guide"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .starts_with("# domus reference\n")
+    );
 }

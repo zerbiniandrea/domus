@@ -1,6 +1,6 @@
 # A module requires, on one of its platforms, a module that does not run there.
-args = "--root root plan"
+args = "--root ../root plan"
 status.code = 1
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "bad-config-platform-requires.in/cfg"
 fs.sandbox = true

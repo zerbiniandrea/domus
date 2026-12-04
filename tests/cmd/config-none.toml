@@ -1,0 +1,6 @@
+# Not inside a config and none registered: say to run `domus init`.
+args = "--root root plan"
+status.code = 1
+env.inherit = false
+fs.base = "../fixtures/standard"
+fs.sandbox = true

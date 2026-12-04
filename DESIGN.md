@@ -30,7 +30,7 @@ module may be limited to some platforms (`platforms`) and add keys for one platf
 ## Config layout
 
 ```
-<config>/                         # --config / $DOMUS_CONFIG, default ~/dotfiles
+<config>/                         # any folder: see "Config location"
 ├── domus.toml                    # the machine profile: settings (aur_helper)
 └── modules/
     └── noctalia/
@@ -52,6 +52,31 @@ organisation only (`modules/desktop/noctalia/`): they carry no meaning, the name
 the leaf folder name and must be unique (duplicate → error). A module folder cannot contain another module folder.
 Discovery skips hidden directories (name starting with `.`) and never descends into a
 module's `files/` or `units/` folder, so tracked copies may themselves be named `module.toml`.
+
+### Config location
+
+There is no default folder and no flag or variable naming one. The config is, in order:
+
+1. the nearest folder with a `domus.toml`, from the current directory up (as git finds its
+   repo), so any command run inside a config uses it;
+2. otherwise the folder registered for this machine by `domus init`, in
+   `<root><home>/.config/domus/config.toml` (`config = "/home/me/domus"`, an absolute path;
+   anything else → ``invalid …/config.toml: `config` must be an absolute path: run `domus
+   init` in your config folder to rewrite it``);
+3. neither → ``no domus config here and none set up for this machine: run `domus init` in
+   your config folder (or in an empty one to start a config)``.
+
+A registered folder without `domus.toml` → ``no domus config at <dir> (no domus.toml
+there): it is this machine's registered config (<registration file>): clone your config
+back there, or run `domus init` in the folder it moved to``.
+
+The state is per machine, not per config. So when rule 1 finds another config than the
+registered one, the commands that write (`apply`, `fetch`, `adopt`, `forget`) first print
+``note: using the config in <dir>, not this machine's registered config <dir>`` to stderr.
+Without a registration nothing is said: there is no other config to mix up.
+
+The registration is stored as given to `init`: under `--root`, register on the booted
+system, not from the installer (which can work from inside the config instead).
 
 ### Platforms
 
@@ -97,7 +122,8 @@ validated everywhere.
 aur_helper = "paru"     # needed when an enabled module lists AUR packages
 ```
 
-An empty file is a valid profile. Every module under `modules/` is enabled unless its own
+An empty file is a valid profile; the file is what marks a folder as a domus config (see
+"Config location"). Every module under `modules/` is enabled unless its own
 `module.toml` says `disabled = true`. Keys of older formats are rejected with an
 explanation: `requires`, and `disabled` (the list of turned-off modules, which moved to
 the modules: ``…/domus.toml: `disabled` moved to the modules: put `disabled = true` in
@@ -482,7 +508,8 @@ This is decided when the plan is built.
 
 ## State
 
-`<root><home>/.local/state/domus/state.json`:
+`<root><home>/.local/state/domus/state.json` (the registered config is next to it, see
+"Config location"):
 
 ```json
 { "version": 1, "files": { "~/.config/kitty/kitty.conf": { "hash": "sha256:…" } } }
@@ -497,14 +524,14 @@ files") and dropped only by `apply` (live file gone) or `domus forget`. A key th
 
 Global flags:
 
-- `--config <dir>` — config directory; env `DOMUS_CONFIG`, default `$HOME/dotfiles`.
 - `--root <dir>` (default `/`) — the target. The user's home is `$HOME`, as a path
   *inside* root (`--root /mnt` with `HOME=/home/me` → `/mnt/home/me`).
 - `-v/--verbose` — `-v` shows diffs and info logs, `-vv` debug, `-vvv` trace. Logs go to
   stderr; `DOMUS_LOG` (a tracing `EnvFilter` directive) overrides the level.
 
-Every command first checks the root (``cannot access root …``), then detects the platform
-(see "Platforms"), then loads the config. `plan`,
+Every command first checks the root (``cannot access root …``), then (except `init` and
+`guide`, which need no config) detects the platform (see "Platforms"), finds the config
+(see "Config location") and loads it. `plan`,
 `status`, `apply`, `fetch` and `adopt` work on the current platform only.
 
 Exit codes: `0` success / nothing to do / all in sync; `2` (`plan`, `status` only) there
@@ -512,6 +539,32 @@ are changes / out-of-sync files; `1` any error, including usage errors, refused 
 and a declined confirmation. Errors are printed to stderr as `error: <cause chain>`.
 
 Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is unset.
+
+- `domus init [<dir>] [--yes] [--no-agents]` — make `<dir>` (default: the current
+  directory; relative to it) this machine's config.
+  - `<dir>` has a `domus.toml`: nothing is created (a cloned config); only the domus block
+    of an existing `AGENTS.md` is refreshed (below).
+  - Otherwise asks ``Create a domus config in <dir>? [Y/n]`` and, unless `--no-agents` or
+    `<dir>/AGENTS.md` exists, ``Add an AGENTS.md for coding agents working in it? [Y/n]``
+    (both before writing anything), then creates `<dir>`, `modules/`, a `domus.toml` of
+    comments only and the `AGENTS.md` if wanted. An existing `AGENTS.md` only has its block
+    refreshed. Prints ``created <path>`` for each file.
+  - Then registers `<dir>` (symlinks resolved): ``this machine's config is now <dir>``, or
+    ``<dir> is already this machine's config``. When another folder is registered it asks
+    ``This machine's config is <old>. Switch to <dir>? … [y/N]`` (no →
+    ``aborted: this machine's config is still <old>``).
+  - `--yes` answers yes to all. Without a terminal a question that defaults to yes is taken as
+    yes, the switch question is an error (``… stdin is not a terminal; pass --yes to
+    answer yes``).
+
+  The `AGENTS.md` block, between `<!-- domus:begin … -->` and `<!-- domus:end -->`, tells
+  coding agents what the folder is, which commands are read-only, what to ask the user
+  before running, and to read `domus guide`. Only the block is domus's: rerunning `init`
+  replaces it with the current version's (``updated the domus section of …``) and leaves
+  the rest of the file alone; a file without both markers is not touched.
+
+- `domus guide` — prints the reference (docs/reference.md, built into the binary), so it
+  always matches the installed version. Needs no config.
 
 - `domus plan [--diff] [--force]` — what `apply` would do, grouped by phase: packages to
   install per source, files to write (new / content changed / mode-only `mode 644 -> 755`),

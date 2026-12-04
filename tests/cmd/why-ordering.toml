@@ -1,7 +1,7 @@
 # `domus why sddm`: a module others order after (`runs before`), multi-line step.
-args = "--root root why sddm"
+args = "--root ../root why sddm"
 status.code = 0
 env.inherit = false
-env.add.DOMUS_CONFIG = "cfg"
+fs.cwd = "../fixtures/why/cfg"
 fs.base = "../fixtures/why"
 fs.sandbox = true

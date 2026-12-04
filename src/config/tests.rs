@@ -158,13 +158,16 @@ fn relative_config_dir_is_made_absolute() {
 fn missing_config_dir() {
     let tmp = tree(&[]);
     let err = load(&tmp.path().join("nope"), Platform::Arch).unwrap_err();
-    assert!(matches!(err, ConfigError::ConfigDir { .. }), "{err}");
+    assert!(matches!(err, ConfigError::NoConfig { .. }), "{err}");
 }
 
 #[test]
 fn missing_profile() {
     let tmp = tree(&[("modules/a/module.toml", r#"description = "x""#)]);
-    insta::assert_snapshot!(load_err(&tmp), @"cannot read [CONFIG]/domus.toml");
+    insta::assert_snapshot!(
+        load_err(&tmp),
+        @"no domus config at [CONFIG] (no domus.toml there)"
+    );
 }
 
 #[test]

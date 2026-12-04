@@ -1,4 +1,4 @@
-error: invalid [CWD]/cfg/modules/kitty/module.toml: TOML parse error at line 6, column 11
+error: invalid [CWD]/modules/kitty/module.toml: TOML parse error at line 6, column 11
   |
 6 | [platform.debian]
   |           ^^^^^^

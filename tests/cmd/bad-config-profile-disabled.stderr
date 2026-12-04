@@ -1,1 +1,1 @@
-error: [CWD]/cfg/domus.toml: `disabled` moved to the modules: put `disabled = true` in each module's module.toml (it listed `niri`, `nirri`)
+error: [CWD]/domus.toml: `disabled` moved to the modules: put `disabled = true` in each module's module.toml (it listed `niri`, `nirri`)

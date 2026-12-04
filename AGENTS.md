@@ -29,7 +29,7 @@ affected, update it too.
 | `src/backend/units/` | Everything service-manager specific, picked per scope: `UnitNaming` (unit dirs, which unit a file belongs to, templates, restarted types) and `UnitBackend` (enable, reload, restart); systemd in `systemd.rs`, launchd in `launchd.rs`. |
 | `src/plan.rs` | Build the plan: pure data (`Plan`, per-phase items, `Summary`). |
 | `src/apply.rs` | Execute a plan, record and save the state. |
-| `src/cli/` | clap CLI, wiring and exit codes (`mod.rs`), rendering (`render.rs`), `fetch`, `adopt`, `why`. |
+| `src/cli/` | clap CLI, wiring, config lookup and exit codes (`mod.rs`), rendering (`render.rs`), `fetch`, `adopt`, `why`, `init` (registration, AGENTS.md block, `guide` text). |
 | `src/main.rs` | Entry point, calls `cli::main`. |
 
 Planning is pure: everything that touches the system goes through `CommandRunner` (shell
