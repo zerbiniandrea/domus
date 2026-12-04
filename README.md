@@ -54,29 +54,45 @@ cargo install --path domus --locked
 ~/dotfiles/
 ├── domus.toml                 # machine settings, e.g. aur_helper = "paru"
 └── modules/
-    └── kitty/
+    └── terminal/
         ├── module.toml
+        ├── install-font.sh
         └── files/home/.config/kitty/kitty.conf
 ```
 
 ```toml
-# modules/kitty/module.toml
-description = "Terminal emulator"
+# modules/terminal/module.toml
+description = "kitty with a Nerd Font"
 
 [packages]
-pacman = ["kitty"]                  # Arch
-cask = ["kitty"]                    # macOS
+pacman = ["kitty", "ttf-jetbrains-mono-nerd"]       # Arch
+apt = ["kitty"]                                     # Debian/Ubuntu
+cask = ["kitty", "font-jetbrains-mono-nerd-font"]   # macOS
 
 [files]
-track = ["~/.config/kitty"]
+track = ["~/.config/kitty"]                         # same config everywhere
 
-[platform.debian]                   # only on Debian/Ubuntu
-packages.flatpak = ["net.kovidgoyal.kitty"]
+[platform.debian]                                   # only on Debian/Ubuntu
+steps.system = { script = "install-font.sh" }       # no Nerd Font package there
 ```
 
-Top-level package sources apply wherever they exist; a `[platform.<name>]` block adds what
-only one platform needs. Modules can also enable services, require other modules and run
-shell steps: see the [reference](docs/reference.md).
+On an Arch machine:
+
+```
+$ domus plan
+packages
+  + pacman: kitty ttf-jetbrains-mono-nerd
+files
+  + ~/.config/kitty/kitty.conf (terminal): new, mode 644
+
+Plan: install 2 packages, write 1 file.
+```
+
+`domus apply` does it. Later, edit `kitty.conf` in place and `domus fetch` copies it back
+into the repo. A package source is used wherever its tool exists; a `[platform.<name>]`
+block adds what only one platform needs. Modules can also enable services, ship their own
+unit files, require other modules and run steps at other points: see the
+[reference](docs/reference.md).
 
 ## Commands
 

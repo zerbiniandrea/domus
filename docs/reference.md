@@ -165,19 +165,19 @@ top-level key applies on every platform that has it, so a module can list each
 platform's package side by side:
 
 ```toml
-description = "Terminal emulator"
+description = "kitty with a Nerd Font"
 platforms = ["arch", "debian", "macos"]   # optional: skipped elsewhere (default: everywhere)
 
 [packages]
-pacman = ["kitty"]                        # arch
-cask = ["kitty"]                          # macos
+pacman = ["kitty", "ttf-jetbrains-mono-nerd"]       # arch
+apt = ["kitty"]                                     # debian
+cask = ["kitty", "font-jetbrains-mono-nerd-font"]   # macos
 
 [files]
-track = ["~/.config/kitty"]               # everywhere
+track = ["~/.config/kitty"]                         # everywhere
 
-[platform.debian]                         # added on debian only
-packages.flatpak = ["net.kovidgoyal.kitty"]
-steps.system = { script = "debian.sh" }
+[platform.debian]                                   # added on debian only
+steps.system = { script = "install-font.sh" }
 ```
 
 A `[platform.<name>]` block takes the same keys as the top level (`packages.*`,
