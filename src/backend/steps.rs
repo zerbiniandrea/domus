@@ -143,6 +143,7 @@ mod tests {
         Target {
             root: PathBuf::from("/"),
             home: PathBuf::from("/home/u"),
+            sudo: "sudo".into(),
         }
     }
 

@@ -900,6 +900,7 @@ mod tests {
         let t = Target {
             root: "/".into(),
             home: "/nonexistent-domus-home".into(),
+            sudo: "sudo".into(),
         };
         put(&tmp.path().join("stow/f"), "data\n", 0o600);
         put(&tmp.path().join("stow/d/g"), "g\n", 0o644);

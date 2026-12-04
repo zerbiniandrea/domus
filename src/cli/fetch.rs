@@ -214,6 +214,7 @@ mod tests {
         Target {
             root: root.into(),
             home: "/home/me".into(),
+            sudo: "sudo".into(),
         }
     }
 

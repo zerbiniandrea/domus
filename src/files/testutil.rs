@@ -13,6 +13,7 @@ pub(crate) fn target(root: &Path) -> Target {
     Target {
         root: root.to_path_buf(),
         home: "/home/test".into(),
+        sudo: "sudo".into(),
     }
 }
 

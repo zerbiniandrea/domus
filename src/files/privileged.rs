@@ -48,12 +48,16 @@ pub trait Privileged {
     fn remove(&self, path: &Path) -> Result<()>;
 }
 
-/// The real [`Privileged`]: shells out to `sudo` (`test`, `find`, `stat`, `cat`, `install`,
-/// `mkdir`, `mv`, `rm`), with the flags of the OS it runs on ([`Tools`]).
+/// The real [`Privileged`]: shells out to `sudo`, or the command set by `sudo` in
+/// domus.toml (`test`, `find`, `stat`, `cat`, `install`, `mkdir`, `mv`, `rm`), with the
+/// flags of the OS it runs on ([`Tools`]).
 ///
-/// `sudo` keeps the terminal as stdin so it can prompt for a password.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Sudo;
+/// The command keeps the terminal as stdin so it can prompt for a password.
+#[derive(Debug, Clone)]
+pub struct Sudo {
+    /// `sudo`, `doas`, `run0`…
+    command: String,
+}
 
 /// The flavour of the command-line tools run under `sudo`: GNU on Linux, BSD on macOS.
 /// BSD `find` has no `-printf`, `install` no `-D` and `mv` no `-T`, so the BSD commands
@@ -213,32 +217,50 @@ impl Tools {
 }
 
 impl Sudo {
-    fn shown(args: &[OsString]) -> String {
-        std::iter::once("sudo".into())
+    /// Runs commands as root with `command`.
+    pub fn new(command: impl Into<String>) -> Self {
+        Self {
+            command: command.into(),
+        }
+    }
+
+    fn shown(&self, args: &[OsString]) -> String {
+        std::iter::once(self.command.as_str().into())
             .chain(args.iter().map(|a| a.to_string_lossy()))
             .collect::<Vec<_>>()
             .join(" ")
     }
 
-    fn run(args: &[OsString]) -> Result<std::process::Output> {
-        Command::new("sudo")
+    fn run(&self, args: &[OsString]) -> Result<std::process::Output> {
+        Command::new(&self.command)
             .args(args)
             .env("LC_ALL", "C")
             .stdin(Stdio::inherit())
             .output()
             .map_err(|e| FilesError::Command {
-                command: Self::shown(args),
+                command: self.shown(args),
                 message: e.to_string(),
             })
     }
 
-    fn checked(args: &[OsString]) -> Result<Vec<u8>> {
-        let out = Self::run(args)?;
+    /// The octal number printed by `command` (`find -printf %m`, `stat -f %p`).
+    fn parse_octal(&self, raw: &[u8], command: &[OsString]) -> Result<u32> {
+        std::str::from_utf8(raw)
+            .ok()
+            .and_then(|s| u32::from_str_radix(s.trim(), 8).ok())
+            .ok_or_else(|| FilesError::Command {
+                command: self.shown(command),
+                message: format!("unexpected output {:?}", String::from_utf8_lossy(raw)),
+            })
+    }
+
+    fn checked(&self, args: &[OsString]) -> Result<Vec<u8>> {
+        let out = self.run(args)?;
         if out.status.success() {
             return Ok(out.stdout);
         }
         Err(FilesError::Command {
-            command: Self::shown(args),
+            command: self.shown(args),
             message: format!(
                 "{}: {}",
                 out.status,
@@ -267,17 +289,6 @@ fn kind_from_mode(mode: u32) -> EntryKind {
     }
 }
 
-/// The octal number printed by `command` (`find -printf %m`, `stat -f %p`).
-fn parse_octal(raw: &[u8], command: &[OsString]) -> Result<u32> {
-    std::str::from_utf8(raw)
-        .ok()
-        .and_then(|s| u32::from_str_radix(s.trim(), 8).ok())
-        .ok_or_else(|| FilesError::Command {
-            command: Sudo::shown(command),
-            message: format!("unexpected output {:?}", String::from_utf8_lossy(raw)),
-        })
-}
-
 /// Parses `find -printf '%y\t%P\0'` output.
 fn parse_listing(raw: &[u8]) -> Vec<(PathBuf, EntryKind)> {
     raw.split(|&b| b == 0)
@@ -302,7 +313,7 @@ fn parse_print0(raw: &[u8], dir: &Path, kind: EntryKind) -> Vec<(PathBuf, EntryK
 impl Privileged for Sudo {
     fn kind(&self, path: &Path) -> Result<Option<EntryKind>> {
         let p = path.as_os_str();
-        let exists = Self::run(&argv(&[
+        let exists = self.run(&argv(&[
             "test".as_ref(),
             "-e".as_ref(),
             p,
@@ -315,10 +326,10 @@ impl Privileged for Sudo {
         }
         let tools = Tools::current();
         let cmd = tools.kind(path);
-        let out = Self::checked(&cmd)?;
+        let out = self.checked(&cmd)?;
         Ok(match tools {
             Tools::Gnu => out.first().map(|&c| kind_from_find(c)),
-            Tools::Bsd => Some(kind_from_mode(parse_octal(&out, &cmd)?)),
+            Tools::Bsd => Some(kind_from_mode(self.parse_octal(&out, &cmd)?)),
         })
     }
 
@@ -328,13 +339,13 @@ impl Privileged for Sudo {
         if tools == Tools::Gnu {
             return cmds
                 .iter()
-                .map(|cmd| Ok(parse_listing(&Self::checked(cmd)?)))
+                .map(|cmd| Ok(parse_listing(&self.checked(cmd)?)))
                 .collect::<Result<Vec<_>>>()
                 .map(|lists| lists.concat());
         }
         let mut all = Vec::new();
         for (cmd, kind) in cmds.iter().zip(BSD_LIST_KINDS) {
-            all.extend(parse_print0(&Self::checked(cmd)?, dir, kind));
+            all.extend(parse_print0(&self.checked(cmd)?, dir, kind));
         }
         all.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(all)
@@ -343,12 +354,12 @@ impl Privileged for Sudo {
     fn read(&self, path: &Path) -> Result<FileContent> {
         let tools = Tools::current();
         let cmd = tools.mode(path);
-        let raw = Self::checked(&cmd)?;
+        let raw = self.checked(&cmd)?;
         let mode = match tools {
             Tools::Gnu if raw.is_empty() => None,
-            Tools::Gnu => Some(parse_octal(&raw, &cmd)?),
+            Tools::Gnu => Some(self.parse_octal(&raw, &cmd)?),
             Tools::Bsd => {
-                let st_mode = parse_octal(&raw, &cmd)?;
+                let st_mode = self.parse_octal(&raw, &cmd)?;
                 (kind_from_mode(st_mode) == EntryKind::File).then_some(st_mode & 0o7777)
             }
         };
@@ -357,20 +368,20 @@ impl Privileged for Sudo {
                 path: path.to_path_buf(),
             });
         };
-        let data = Self::checked(&argv(&["cat".as_ref(), "--".as_ref(), path.as_os_str()]))?;
+        let data = self.checked(&argv(&["cat".as_ref(), "--".as_ref(), path.as_os_str()]))?;
         Ok(FileContent::new(data, mode))
     }
 
     fn install(&self, src: &Path, dest: &Path, mode: u32) -> Result<()> {
         for cmd in Tools::current().install(src, dest, mode) {
-            Self::checked(&cmd)?;
+            self.checked(&cmd)?;
         }
         Ok(())
     }
 
     fn make_dir(&self, dir: &Path, mode: u32) -> Result<()> {
         let mode = OsString::from(format!("{mode:o}"));
-        Self::checked(&argv(&[
+        self.checked(&argv(&[
             "install".as_ref(),
             "-d".as_ref(),
             "-m".as_ref(),
@@ -382,11 +393,12 @@ impl Privileged for Sudo {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        Self::checked(&Tools::current().rename(from, to)).map(drop)
+        self.checked(&Tools::current().rename(from, to)).map(drop)
     }
 
     fn remove(&self, path: &Path) -> Result<()> {
-        Self::checked(&argv(&["rm".as_ref(), "--".as_ref(), path.as_os_str()])).map(drop)
+        self.checked(&argv(&["rm".as_ref(), "--".as_ref(), path.as_os_str()]))
+            .map(drop)
     }
 }
 
@@ -417,6 +429,7 @@ mod tests {
         let live = Target {
             root: "/".into(),
             home: "/home/test".into(),
+            sudo: "sudo".into(),
         };
         assert!(escalation_for(&live, Path::new("/etc/x"), &fake).is_some());
         assert!(escalation_for(&live, Path::new("/home/test/.config/x"), &fake).is_none());
@@ -438,9 +451,15 @@ mod tests {
             ]
         );
         let cmd = Tools::Gnu.mode(Path::new("/x"));
-        assert_eq!(parse_octal(b"4755\n", &cmd).unwrap(), 0o4755);
         assert_eq!(
-            parse_octal(b"zz", &cmd).unwrap_err().to_string(),
+            Sudo::new("sudo").parse_octal(b"4755\n", &cmd).unwrap(),
+            0o4755
+        );
+        assert_eq!(
+            Sudo::new("sudo")
+                .parse_octal(b"zz", &cmd)
+                .unwrap_err()
+                .to_string(),
             "`sudo find /x -maxdepth 0 -type f -printf %m` failed: unexpected output \"zz\""
         );
     }
@@ -448,7 +467,7 @@ mod tests {
     #[test]
     fn parses_bsd_stat_and_find() {
         let cmd = Tools::Bsd.mode(Path::new("/x"));
-        let st_mode = parse_octal(b"104755\n", &cmd).unwrap();
+        let st_mode = Sudo::new("sudo").parse_octal(b"104755\n", &cmd).unwrap();
         assert_eq!(kind_from_mode(st_mode), EntryKind::File);
         assert_eq!(st_mode & 0o7777, 0o4755);
         assert_eq!(kind_from_mode(0o40_755), EntryKind::Dir);
@@ -466,7 +485,13 @@ mod tests {
     }
 
     fn lines(cmds: &[Argv]) -> Vec<String> {
-        cmds.iter().map(|c| Sudo::shown(c)).collect()
+        cmds.iter().map(|c| Sudo::new("sudo").shown(c)).collect()
+    }
+
+    #[test]
+    fn runs_under_the_configured_command() {
+        let cmd = Tools::Gnu.rename(Path::new("/tmp/s"), Path::new("/etc/x"));
+        assert_eq!(Sudo::new("doas").shown(&cmd), "doas mv -T -- /tmp/s /etc/x");
     }
 
     #[test]

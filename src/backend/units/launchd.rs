@@ -123,10 +123,10 @@ impl<'a> Launchctl<'a> {
         }
     }
 
-    /// `launchctl`, under `sudo` for daemon actions.
-    fn launchctl(scope: UnitScope, sudo: bool) -> Cmd {
+    /// `launchctl`, under `sudo` (or domus.toml's `sudo`) for daemon actions.
+    fn launchctl(&self, scope: UnitScope, sudo: bool) -> Cmd {
         if sudo && scope == UnitScope::Daemon {
-            Cmd::new("sudo").arg("launchctl")
+            Cmd::new(&self.target.sudo).arg("launchctl")
         } else {
             Cmd::new("launchctl")
         }
@@ -151,20 +151,25 @@ impl<'a> Launchctl<'a> {
     /// Whether `launchctl print <domain>/<label>` finds the job.
     fn is_loaded(&self, scope: UnitScope, label: &str) -> Result<bool, BackendError> {
         let service = format!("{}/{label}", self.domain(scope)?);
-        let cmd = Self::launchctl(scope, false).args(["print", service.as_str()]);
+        let cmd = self
+            .launchctl(scope, false)
+            .args(["print", service.as_str()]);
         Ok(self.runner.output(&cmd)?.status.success())
     }
 
     /// Whether `launchctl print-disabled <domain>` lists `label` as disabled.
     fn is_disabled(&self, scope: UnitScope, label: &str) -> Result<bool, BackendError> {
         let domain = self.domain(scope)?;
-        let cmd = Self::launchctl(scope, false).args(["print-disabled", domain.as_str()]);
+        let cmd = self
+            .launchctl(scope, false)
+            .args(["print-disabled", domain.as_str()]);
         let stdout = checked_output(self.runner, &cmd)?.stdout;
         Ok(parse_disabled(&stdout, label))
     }
 
     fn bootstrap(&self, scope: UnitScope, label: &str) -> Result<(), BackendError> {
-        let cmd = Self::launchctl(scope, true)
+        let cmd = self
+            .launchctl(scope, true)
             .args(["bootstrap", self.domain(scope)?.as_str()])
             .arg(self.plist(scope, label));
         checked_interactive(self.runner, &cmd)
@@ -205,7 +210,9 @@ impl UnitBackend for Launchctl<'_> {
             });
         }
         let service = format!("{}/{label}", self.domain(scope)?);
-        let cmd = Self::launchctl(scope, true).args(["enable", service.as_str()]);
+        let cmd = self
+            .launchctl(scope, true)
+            .args(["enable", service.as_str()]);
         checked_interactive(self.runner, &cmd)?;
         if self.is_loaded(scope, label)? {
             return Ok(());
@@ -236,7 +243,9 @@ impl UnitBackend for Launchctl<'_> {
     /// `launchctl bootout` then `launchctl bootstrap`, so the job runs from its new plist.
     fn restart(&self, scope: UnitScope, unit: &str) -> Result<(), BackendError> {
         let service = format!("{}/{unit}", self.domain(scope)?);
-        let cmd = Self::launchctl(scope, true).args(["bootout", service.as_str()]);
+        let cmd = self
+            .launchctl(scope, true)
+            .args(["bootout", service.as_str()]);
         checked_interactive(self.runner, &cmd)?;
         self.bootstrap(scope, unit)
     }
@@ -291,6 +300,7 @@ mod tests {
         let target = Target {
             root: tmp.path().to_path_buf(),
             home: PathBuf::from("/Users/me"),
+            sudo: "sudo".into(),
         };
         for path in [
             "Users/me/Library/LaunchAgents/com.me.agent.plist",

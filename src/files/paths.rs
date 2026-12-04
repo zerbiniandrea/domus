@@ -211,6 +211,7 @@ mod tests {
         let t = Target {
             root: "/".into(),
             home: "/home/test".into(),
+            sudo: "sudo".into(),
         };
         assert_eq!(live_path(&t, &root("etc/x")).unwrap(), Path::new("/etc/x"));
         assert_eq!(
@@ -248,11 +249,13 @@ mod tests {
         let evil_home = Target {
             root: "/r".into(),
             home: "/home/../../etc".into(),
+            sudo: "sudo".into(),
         };
         assert!(live_path(&evil_home, &home("x")).is_err());
         let relative_home = Target {
             root: "/r".into(),
             home: "home/test".into(),
+            sudo: "sudo".into(),
         };
         assert!(live_path(&relative_home, &home("x")).is_err());
 

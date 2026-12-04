@@ -27,7 +27,9 @@ const BLOCK_END: &str = "<!-- domus:end -->";
 const PROFILE_TEMPLATE: &str = "\
 # Settings for this machine (`domus guide` has the reference). May stay empty.
 
+# min_version = \"0.2\"   # the oldest domus that can use this config
 # aur_helper = \"paru\"   # needed once an enabled module lists AUR packages (Arch)
+# sudo = \"doas\"         # the command that runs commands as root (default: sudo)
 ";
 
 /// The managed block of `AGENTS.md`: only what holds across domus versions; the details
@@ -414,6 +416,7 @@ mod tests {
         Target {
             root: tmp.join("root"),
             home: PathBuf::from("/home/me"),
+            sudo: "sudo".into(),
         }
     }
 

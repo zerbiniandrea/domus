@@ -714,6 +714,7 @@ pub(crate) mod testutil {
             Target {
                 root: self.root(),
                 home: "/home/test".into(),
+                sudo: "sudo".into(),
             }
         }
 
@@ -851,6 +852,7 @@ mod tests {
         Target {
             root: "/".into(),
             home: w.target().home,
+            sudo: "sudo".into(),
         }
     }
 

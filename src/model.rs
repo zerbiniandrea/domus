@@ -412,6 +412,9 @@ pub struct Profile {
     /// The AUR helper command (`paru`, `yay`, …); required when an enabled module lists
     /// AUR packages.
     pub aur_helper: Option<String>,
+    /// The command that runs a command as root (`sudo`, `doas`, `run0`); `None` means
+    /// `sudo`.
+    pub sudo: Option<String>,
 }
 
 /// Everything loaded from a config directory.
@@ -482,9 +485,15 @@ pub struct Target {
     pub root: PathBuf,
     /// The user's home directory *as seen inside root* (e.g. `/home/zerbi`).
     pub home: PathBuf,
+    /// The command that runs a command as root on the live system: `sudo` in domus.toml,
+    /// else [`Target::DEFAULT_SUDO`].
+    pub sudo: String,
 }
 
 impl Target {
+    /// The root command when domus.toml sets no `sudo`.
+    pub const DEFAULT_SUDO: &str = "sudo";
+
     /// Whether this run targets the real running system (sudo and `--now` allowed).
     pub fn is_live_system(&self) -> bool {
         self.root == std::path::Path::new("/")

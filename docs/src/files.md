@@ -38,7 +38,7 @@ Before `apply` or `fetch` writes a file, it reads both sides again. If a side ch
 
 ## Writes
 
-A write goes to a temporary file in the target folder and then replaces the target. domus creates missing parent folders and keeps the mode of the source. On the live system, domus uses `sudo` for paths outside `~`, and for files that it cannot read. With `--root`, domus never uses sudo.
+A write goes to a temporary file in the target folder and then replaces the target. domus creates missing parent folders and keeps the mode of the source. On the live system, domus uses `sudo` (or the [`sudo`](concepts.md#domustoml) command of `domus.toml`) for paths outside `~`, and for files that it cannot read. With `--root`, domus never uses sudo.
 
 ## State
 

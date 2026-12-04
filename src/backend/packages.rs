@@ -120,7 +120,7 @@ impl PackageBackend for Pacman<'_> {
             return Ok(());
         }
         let cmd = if self.target.is_live_system() {
-            Cmd::new("sudo").arg("pacman")
+            Cmd::new(&self.target.sudo).arg("pacman")
         } else {
             Cmd::new("pacman").args(root_args(self.target))
         };
@@ -195,7 +195,7 @@ pub fn bootstrap_aur_helper(
             root: target.root.clone(),
         });
     }
-    let deps = Cmd::new("sudo")
+    let deps = Cmd::new(&target.sudo)
         .args(["pacman", "-S", "--needed"])
         .args(AUR_BUILD_DEPS);
     checked_interactive(runner, &deps)?;
@@ -323,9 +323,9 @@ impl PackageBackend for Apt<'_> {
         self.require_live()?;
         // A repository added by a `prepare` step is unknown to apt until its index is
         // fetched. Updating before every install that has work keeps the rule simple.
-        let update = Cmd::new("sudo").args(["apt-get", "update"]);
+        let update = Cmd::new(&self.target.sudo).args(["apt-get", "update"]);
         checked_interactive(self.runner, &update)?;
-        let cmd = Cmd::new("sudo")
+        let cmd = Cmd::new(&self.target.sudo)
             .args(["apt-get", "install", "--no-upgrade"])
             .args(names);
         checked_interactive(self.runner, &cmd)
@@ -364,7 +364,7 @@ impl PackageBackend for Dnf<'_> {
             return Ok(());
         }
         let cmd = if self.target.is_live_system() {
-            Cmd::new("sudo").arg("dnf")
+            Cmd::new(&self.target.sudo).arg("dnf")
         } else {
             let mut installroot = OsString::from("--installroot=");
             installroot.push(&self.target.root);
@@ -407,7 +407,7 @@ impl PackageBackend for Zypper<'_> {
             return Ok(());
         }
         let cmd = if self.target.is_live_system() {
-            Cmd::new("sudo").arg("zypper")
+            Cmd::new(&self.target.sudo).arg("zypper")
         } else {
             Cmd::new("zypper").args(root_args(self.target))
         };
@@ -570,6 +570,7 @@ mod tests {
         Target {
             root: PathBuf::from("/"),
             home: PathBuf::from("/home/u"),
+            sudo: "sudo".into(),
         }
     }
 
@@ -577,6 +578,7 @@ mod tests {
         Target {
             root: PathBuf::from("/mnt"),
             home: PathBuf::from("/home/u"),
+            sudo: "sudo".into(),
         }
     }
 
@@ -1008,6 +1010,19 @@ mod tests {
     }
 
     const RPM_QUERY: &str = r"rpm -qa --qf '%{NAME}\n'";
+
+    #[test]
+    fn root_commands_use_the_configured_sudo() {
+        let target = Target {
+            sudo: "doas".into(),
+            ..live()
+        };
+        let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok(""));
+        package_backend(Source::Dnf, &fake, &target, None)
+            .install(&names(&["kitty"]))
+            .unwrap();
+        assert_eq!(fake.command_lines(), ["doas dnf install kitty"]);
+    }
 
     #[test]
     fn dnf_live_commands() {

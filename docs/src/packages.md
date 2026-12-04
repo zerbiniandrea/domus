@@ -22,6 +22,8 @@ domus installs the packages that are missing and never removes a package. The wa
 | `cask` | macos | `brew list --cask` | `brew install --cask` |
 | `flatpak` | Linux | `flatpak list --app` | `flatpak install --user -y flathub` |
 
+`sudo` in the table stands for the root command, `sudo` unless [`domus.toml`](concepts.md#domustoml) sets another.
+
 The packages phase installs in this order: the native manager, the AUR helper build if necessary, AUR packages, then Flatpak packages. On macOS, `brew` comes before `cask`. Prompts stay with the tools: domus adds no `-y` or `--noconfirm`, except for Flatpak.
 
 ## AUR

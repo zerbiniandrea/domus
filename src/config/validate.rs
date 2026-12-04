@@ -187,23 +187,76 @@ impl Ctx<'_> {
 /// Validate `domus.toml`.
 pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigError> {
     let ctx = Ctx { file };
-    let aur_helper = raw
-        .aur_helper
-        .map(|helper| {
-            if is_plain_command(&helper) {
-                Ok(helper)
-            } else {
-                Err(ctx.invalid(
-                    "aur_helper",
-                    format!(
-                        "{helper:?} must be a plain command name (no spaces or slashes), \
-                         e.g. \"paru\" or \"yay\""
-                    ),
-                ))
-            }
-        })
-        .transpose()?;
-    Ok(Profile { aur_helper })
+    if let Some(required) = &raw.min_version {
+        check_min_version(file, required)?;
+    }
+    let command = |key: &str, value: Option<String>, examples: &str| {
+        value
+            .map(|cmd| {
+                if is_plain_command(&cmd) {
+                    Ok(cmd)
+                } else {
+                    Err(ctx.invalid(
+                        key,
+                        format!(
+                            "{cmd:?} must be a plain command name (no spaces or slashes), \
+                             e.g. {examples}"
+                        ),
+                    ))
+                }
+            })
+            .transpose()
+    };
+    Ok(Profile {
+        aur_helper: command("aur_helper", raw.aur_helper, "\"paru\" or \"yay\"")?,
+        sudo: command("sudo", raw.sudo, "\"doas\" or \"run0\"")?,
+    })
+}
+
+/// The version of this domus binary.
+const DOMUS_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// `min_version` in `file` must be a version, and not newer than this domus. Checked
+/// before the rest of `domus.toml`, so that a config for a newer domus says so instead of
+/// failing on keys this one does not know.
+pub(super) fn check_min_version(file: &Path, required: &str) -> Result<(), ConfigError> {
+    check_min_version_against(file, required, DOMUS_VERSION)
+}
+
+pub(super) fn check_min_version_against(
+    file: &Path,
+    required: &str,
+    running: &str,
+) -> Result<(), ConfigError> {
+    let ctx = Ctx { file };
+    let Some(wanted) = parse_version(required) else {
+        return Err(ctx.invalid(
+            "min_version",
+            format!("{required:?} must be a version like \"0.2\" or \"0.2.1\""),
+        ));
+    };
+    // A pre-release (`0.2.0-rc.1`) counts as its release.
+    let release = running.split(['-', '+']).next().unwrap_or(running);
+    if parse_version(release).is_some_and(|have| have < wanted) {
+        return Err(ctx.invalid(
+            "min_version",
+            format!("this config needs domus {required} or newer, and this is domus {running}: update domus"),
+        ));
+    }
+    Ok(())
+}
+
+/// `"0.2"` as `[0, 2, 0]`: one to three numbers separated by dots, the missing ones 0.
+fn parse_version(s: &str) -> Option<[u64; 3]> {
+    let mut parts = [0; 3];
+    for (i, part) in s.split('.').enumerate() {
+        let slot = parts.get_mut(i)?;
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *slot = part.parse().ok()?;
+    }
+    Some(parts)
 }
 
 /// A command name looked up in `PATH`: non-empty, no whitespace, no `/`, not an option.

@@ -1,0 +1,6 @@
+# A config for a newer domus says which version it needs, before any unknown-key error.
+args = "--root ../root plan"
+status.code = 1
+env.inherit = false
+fs.cwd = "bad-config-min-version.in/cfg"
+fs.sandbox = true

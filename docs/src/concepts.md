@@ -21,7 +21,21 @@ domus makes one machine match a folder of modules. The folder is the config, usu
             └── backup@.timer
 ```
 
-`domus.toml` marks the folder as a domus config. It holds the settings of the machine, for example `aur_helper` (see [Packages](packages.md#aur)), and it can be empty. Each folder under `modules/` with a `module.toml` is a module: see [Modules](modules.md#module-folders).
+`domus.toml` marks the folder as a domus config. It holds the settings of the machine, and it can be empty. Each folder under `modules/` with a `module.toml` is a module: see [Modules](modules.md#module-folders).
+
+## domus.toml
+
+```toml
+min_version = "0.2"   # the oldest domus that can use this config
+aur_helper = "paru"   # the command for AUR packages
+sudo = "doas"         # the command that runs commands as root
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `min_version` | none | The oldest domus version that can use the config, as `X`, `X.Y` or `X.Y.Z`. An older domus stops with an error that asks you to update it. domus checks this key before the rest of `domus.toml`, so a newer key gets this error and not an "unknown field" error. Versions before the key existed report it as an unknown field. |
+| `aur_helper` | none | The command for AUR installs. See [Packages](packages.md#aur). |
+| `sudo` | `sudo` | The command that runs commands as root on the live system, for example `doas` or `run0`. It must be a command name in `PATH`, without arguments. domus uses it for package installs, files outside `~`, system units and launchd daemons. It does not change your steps, the AUR helper, or `makepkg`, which run their own commands. With `--root`, domus uses no root command. |
 
 ## Terms
 

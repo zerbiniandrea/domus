@@ -13,7 +13,9 @@ use crate::model::Platform;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawProfile {
+    pub(super) min_version: Option<String>,
     pub(super) aur_helper: Option<String>,
+    pub(super) sudo: Option<String>,
 }
 
 /// `module.toml`. The keys after `platform` are those a `[platform.<name>]` block also

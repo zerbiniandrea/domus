@@ -135,6 +135,7 @@ mod tests {
                 target: &Target {
                     root: root.to_path_buf(),
                     home: "/home/test".into(),
+                    sudo: "sudo".into(),
                 },
                 privileged: &NoPrivileged::default(),
                 paths,

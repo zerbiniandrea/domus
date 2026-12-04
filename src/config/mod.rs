@@ -308,7 +308,8 @@ fn duplicate_platform_hint(text: &str, error: &toml::de::Error) -> Option<&'stat
 }
 
 /// Read `domus.toml`. Leftover keys of older formats (`requires`, `disabled`) get dedicated
-/// errors explaining the current model instead of serde's generic "unknown field".
+/// errors explaining the current model instead of serde's generic "unknown field", and a
+/// `min_version` newer than this domus is reported before any other error.
 fn parse_profile(path: &Path) -> Result<raw::RawProfile, ConfigError> {
     parse_file(path).map_err(|err| {
         let Some(table) = fs::read_to_string(path)
@@ -317,6 +318,14 @@ fn parse_profile(path: &Path) -> Result<raw::RawProfile, ConfigError> {
         else {
             return err;
         };
+        // A config for a newer domus may use keys this one does not know.
+        if let Some(Err(too_new)) = table
+            .get("min_version")
+            .and_then(toml::Value::as_str)
+            .map(|required| validate::check_min_version(path, required))
+        {
+            return too_new;
+        }
         if table.contains_key("requires") {
             ConfigError::ProfileRequires {
                 path: path.to_path_buf(),

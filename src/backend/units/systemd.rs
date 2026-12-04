@@ -152,7 +152,9 @@ impl<'a> Systemctl<'a> {
         }
         // `unit_backend` never hands launchd scopes to systemctl.
         match scope {
-            UnitScope::System | UnitScope::Daemon if sudo => Cmd::new("sudo").arg("systemctl"),
+            UnitScope::System | UnitScope::Daemon if sudo => {
+                Cmd::new(&self.target.sudo).arg("systemctl")
+            }
             UnitScope::System | UnitScope::Daemon => Cmd::new("systemctl"),
             UnitScope::User | UnitScope::Agent => Cmd::new("systemctl").arg("--user"),
         }
@@ -334,6 +336,7 @@ mod tests {
         Target {
             root: PathBuf::from(root),
             home: PathBuf::from("/home/u"),
+            sudo: "sudo".into(),
         }
     }
 

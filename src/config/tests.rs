@@ -180,7 +180,7 @@ fn profile_unknown_key() {
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected `aur_helper`
+    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`
     ");
 }
 
@@ -195,6 +195,63 @@ fn profile_aur_helper() {
     ]);
     let config = load(tmp.path(), Platform::Arch).unwrap();
     assert_eq!(config.profile.aur_helper.as_deref(), Some("yay"));
+}
+
+#[test]
+fn profile_sudo() {
+    let tmp = tree(&[("domus.toml", "sudo = \"doas\"")]);
+    let config = load(tmp.path(), Platform::Arch).unwrap();
+    assert_eq!(config.profile.sudo.as_deref(), Some("doas"));
+
+    let tmp = tree(&[("domus.toml", "")]);
+    assert_eq!(load(tmp.path(), Platform::Arch).unwrap().profile.sudo, None);
+
+    let tmp = tree(&[("domus.toml", "sudo = \"doas -n\"")]);
+    insta::assert_snapshot!(load_err(&tmp), @r#"[CONFIG]/domus.toml: `sudo`: "doas -n" must be a plain command name (no spaces or slashes), e.g. "doas" or "run0""#);
+}
+
+#[test]
+fn profile_min_version_met() {
+    let tmp = tree(&[("domus.toml", "min_version = \"0.1\"")]);
+    load(tmp.path(), Platform::Arch).unwrap();
+}
+
+#[test]
+fn profile_min_version_too_new_comes_before_unknown_keys() {
+    let tmp = tree(&[("domus.toml", "min_version = \"999.0\"\nnew_key = true\n")]);
+    let err = load_err(&tmp);
+    assert!(
+        err.starts_with(
+            "[CONFIG]/domus.toml: `min_version`: this config needs domus 999.0 or newer"
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn profile_min_version_must_be_a_version() {
+    for bad in ["", "v0.2", "0.2.", "1.2.3.4", "0.2.0-rc.1", ">=0.2"] {
+        let tmp = tree(&[("domus.toml", &format!("min_version = {bad:?}"))]);
+        let err = load_err(&tmp);
+        assert!(
+            err.starts_with("[CONFIG]/domus.toml: `min_version`: ")
+                && err.contains("must be a version like"),
+            "{bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn min_version_compares_numbers() {
+    let file = Path::new("domus.toml");
+    let check = |required, running| {
+        validate::check_min_version_against(file, required, running).map_err(|e| e.to_string())
+    };
+    assert!(check("0.2", "0.2.0").is_ok());
+    assert!(check("0.2.1", "0.10.0").is_ok());
+    assert!(check("1", "1.0.0").is_ok());
+    assert!(check("0.2", "0.2.0-rc.1").is_ok());
+    insta::assert_snapshot!(check("0.10", "0.9.3").unwrap_err(), @"domus.toml: `min_version`: this config needs domus 0.10 or newer, and this is domus 0.9.3: update domus");
 }
 
 #[test]

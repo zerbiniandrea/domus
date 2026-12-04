@@ -279,6 +279,7 @@ fn target(cli: &Cli, home: &Path) -> Result<Target> {
     Ok(Target {
         root,
         home: home.to_path_buf(),
+        sudo: Target::DEFAULT_SUDO.to_owned(),
     })
 }
 
@@ -373,7 +374,7 @@ struct Workspace {
 }
 
 impl Workspace {
-    fn load(target: Target, cwd: &Path) -> Result<Self> {
+    fn load(mut target: Target, cwd: &Path) -> Result<Self> {
         let platform = crate::platform::detect(&target.root)?;
         let (config_dir, note) = locate(&target, cwd)?;
         let registration = init::registration_path(&target)?;
@@ -386,12 +387,20 @@ impl Workspace {
             err => err.into(),
         })?;
         let order = crate::graph::resolve(&config)?;
+        if let Some(sudo) = &config.profile.sudo {
+            target.sudo.clone_from(sudo);
+        }
         Ok(Self {
             config,
             order,
             target,
             note,
         })
+    }
+
+    /// Root access through the command that domus.toml chose.
+    fn sudo(&self) -> Sudo {
+        Sudo::new(&self.target.sudo)
     }
 
     fn state(&self) -> Result<State> {
@@ -405,7 +414,7 @@ impl Workspace {
             target: &self.target,
             state,
             runner: &ProcessRunner,
-            privileged: &Sudo,
+            privileged: &self.sudo(),
             wayland_display: wayland_display(),
             force,
         })
@@ -448,7 +457,7 @@ fn cmd_apply(ws: &Workspace, opts: RenderOptions, yes: bool, force: bool) -> Res
             config: &ws.config,
             target: &ws.target,
             runner: &ProcessRunner,
-            privileged: &Sudo,
+            privileged: &ws.sudo(),
             wayland_display: wayland_display(),
         },
         &mut state,
@@ -482,8 +491,9 @@ fn confirm() -> Result<bool> {
 fn cmd_status(ws: &Workspace, opts: RenderOptions) -> Result<Outcome> {
     let state = ws.state()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
-    let plan::Inspected { files, warnings } = inspect_all(&modules, &ws.target, &state, &Sudo)?;
-    let leftovers = find_leftovers(&modules, &ws.target, &state, &Sudo)
+    let plan::Inspected { files, warnings } =
+        inspect_all(&modules, &ws.target, &state, &ws.sudo())?;
+    let leftovers = find_leftovers(&modules, &ws.target, &state, &ws.sudo())
         .context("cannot look for leftover files")?
         .present;
     print!("{}", render::status(&files, &leftovers, &warnings, opts));
@@ -509,7 +519,7 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
         &fetch::FetchInput {
             modules: &modules,
             target: &ws.target,
-            privileged: &Sudo,
+            privileged: &ws.sudo(),
             paths: &tracked,
             force,
         },
@@ -534,7 +544,7 @@ fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool) -> Result<Outcome
         &forget::ForgetInput {
             modules: &modules,
             target: &ws.target,
-            privileged: &Sudo,
+            privileged: &ws.sudo(),
             paths: &tracked,
             delete,
         },
@@ -559,7 +569,7 @@ fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool) -> Result<Outcome
         &adopt::AdoptInput {
             modules: &modules,
             target: &ws.target,
-            privileged: &Sudo,
+            privileged: &ws.sudo(),
             paths: &tracked,
             dry_run,
         },
