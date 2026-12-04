@@ -26,7 +26,7 @@ The usual loop: edit a file in place, `domus status` shows it as live-changed, `
 | `--machine <name>` | The name of this machine, for modules with [`machines`](modules.md#several-machines). The default is the short hostname. |
 | `-v` | Shows diffs and info logs. `-vv` shows debug logs and `-vvv` trace logs. |
 
-Logs go to stderr. `DOMUS_LOG` overrides the log level with a tracing filter. Output has colors only when stdout is a terminal and `NO_COLOR` is not set.
+Logs go to stderr. `DOMUS_LOG` overrides the log level with a tracing filter. Output has colors only when it goes to a terminal and `NO_COLOR` is not set: stdout for the output, stderr for `error:` and `note:`.
 
 ## Exit codes
 

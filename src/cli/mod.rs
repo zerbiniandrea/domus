@@ -201,10 +201,26 @@ pub fn main() -> ExitCode {
     match run(&cli) {
         Ok(outcome) => outcome.into(),
         Err(e) => {
-            eprintln!("error: {e:#}");
+            eprintln!(
+                "{}",
+                labeled(stderr_color(), Paint::Red, "error", &format!("{e:#}"))
+            );
             ExitCode::FAILURE
         }
     }
+}
+
+/// Colors on stderr follow the same rule as on stdout: a terminal, and no `NO_COLOR`.
+fn stderr_color() -> bool {
+    io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+}
+
+/// `<label>: <text>`, the label colored.
+fn labeled(color: bool, paint: Paint, label: &str, text: &str) -> String {
+    format!(
+        "{} {text}",
+        render::paint(color, paint, &format!("{label}:"))
+    )
 }
 
 /// Logs go to stderr. `DOMUS_LOG` (an `EnvFilter` directive) overrides `-v`.
@@ -275,7 +291,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
     }
     let ws = Workspace::load(target, &cwd, cli.machine.as_deref())?;
     if let Some(note) = ws.note.as_ref().filter(|_| cli.command.writes()) {
-        eprintln!("note: {note}");
+        eprintln!("{}", labeled(stderr_color(), Paint::Yellow, "note", note));
     }
     let opts = |diff: bool| RenderOptions {
         color,
@@ -740,4 +756,18 @@ fn cmd_why(ws: &Workspace, name: &str, opts: RenderOptions) -> Result<Outcome> {
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     print!("{}", why::why(&ws.config, &ws.target, &cwd, name, opts)?);
     Ok(Outcome::Clean)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_are_colored_only_with_color() {
+        assert_eq!(labeled(false, Paint::Red, "error", "boom"), "error: boom");
+        assert_eq!(
+            labeled(true, Paint::Red, "error", "boom"),
+            "\x1b[31merror:\x1b[0m boom"
+        );
+    }
 }
