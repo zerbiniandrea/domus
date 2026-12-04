@@ -1,48 +1,93 @@
-//! `domus forget`: drop leftover files from the state, leaving the live files alone.
+//! `domus forget`: drop leftover files from the state, leaving the live files alone, or
+//! with `--delete` deleting the ones still as domus last synced them.
 
 use std::io::Write;
 
 use anyhow::{Context as _, Result, bail};
 
-use crate::files::{State, claimed};
-use crate::model::{Module, TrackedPath};
+use crate::files::{Privileged, State, claimed, live_path, read_live_path, remove_live};
+use crate::model::{Module, Target, TrackedPath};
 
-/// Drops from `state` every record within one of `paths` that no module of `modules`
-/// tracks, printing one line per record. Returns how many were dropped.
+/// What `forget` works on.
+pub struct ForgetInput<'a> {
+    /// The enabled modules: their records are not leftovers.
+    pub modules: &'a [&'a Module],
+    /// Where the live files are.
+    pub target: &'a Target,
+    /// Sudo access for system files.
+    pub privileged: &'a dyn Privileged,
+    /// The leftover files or directories to forget.
+    pub paths: &'a [TrackedPath],
+    /// Also delete the live files.
+    pub delete: bool,
+}
+
+/// Drops from `state` every record within one of the paths that no enabled module
+/// tracks, printing one line per record. With `delete`, the live file goes too. Returns
+/// how many records were dropped.
 ///
-/// Refuses (before dropping anything) when a path selects no leftover.
-pub fn forget(
-    modules: &[&Module],
-    paths: &[TrackedPath],
-    state: &mut State,
-    out: &mut dyn Write,
-) -> Result<usize> {
+/// Refuses before dropping or deleting anything when a path selects no leftover, or
+/// (with `delete`) when a selected live file is not the one domus last synced.
+pub fn forget(input: &ForgetInput, state: &mut State, out: &mut dyn Write) -> Result<usize> {
     let leftovers: Vec<TrackedPath> = state
         .paths()
         .into_iter()
-        .filter(|r| !claimed(modules, r))
+        .filter(|r| !claimed(input.modules, r))
         .collect();
-    for p in paths {
+    for p in input.paths {
         if !leftovers.iter().any(|r| r.is_within(p)) {
             bail!("{p} is not a leftover file: `domus status` lists them");
         }
     }
-    let selected: Vec<&TrackedPath> = leftovers
+    // Every check runs before anything is dropped or deleted.
+    let selected = leftovers
         .iter()
-        .filter(|r| paths.iter().any(|p| r.is_within(p)))
-        .collect();
-    for r in &selected {
+        .filter(|r| input.paths.iter().any(|p| r.is_within(p)))
+        .map(|r| Ok((r, input.delete && unchanged_live(input, state, r)?)))
+        .collect::<Result<Vec<_>>>()?;
+    for (r, delete) in &selected {
+        if *delete {
+            let live = live_path(input.target, r)?;
+            remove_live(&live, input.target, input.privileged)
+                .with_context(|| format!("cannot delete {r}"))?;
+        }
         state.forget(r);
-        writeln!(out, "forgot {r}").context("cannot write output")?;
+        let verb = if *delete { "deleted" } else { "forgot" };
+        writeln!(out, "{verb} {r}").context("cannot write output")?;
     }
     Ok(selected.len())
 }
 
+/// Whether the live file of the leftover `r` exists. Errors when it does but is not the
+/// file domus last synced (content, mode or kind changed), so it is never deleted.
+fn unchanged_live(input: &ForgetInput, state: &State, r: &TrackedPath) -> Result<bool> {
+    let changed = || {
+        anyhow::anyhow!(
+            "{r} changed since domus last synced it: delete it by hand, or `domus forget` it \
+             without --delete"
+        )
+    };
+    let live = live_path(input.target, r)?;
+    let content = match read_live_path(&live, input.target, input.privileged) {
+        Ok(content) => content,
+        Err(crate::files::FilesError::NotRegularFile { .. }) => return Err(changed()),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {r}")),
+    };
+    match content {
+        None => Ok(false),
+        Some(c) if state.base(r) == Some(&c.hash()) => Ok(true),
+        Some(_) => Err(changed()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::files::FileContent;
     use crate::model::{Declared, ModuleName};
+    use crate::plan::testutil::{NoPrivileged, put};
 
     fn home(p: &str) -> TrackedPath {
         TrackedPath::Home(p.into())
@@ -67,6 +112,7 @@ mod tests {
         }
     }
 
+    /// Records every path with base content `x`, mode 644.
     fn state(paths: &[&str]) -> State {
         let mut s = State::default();
         for p in paths {
@@ -75,32 +121,97 @@ mod tests {
         s
     }
 
+    fn run(
+        m: &Module,
+        root: &std::path::Path,
+        paths: &[TrackedPath],
+        delete: bool,
+        st: &mut State,
+    ) -> Result<String> {
+        let mut out = Vec::new();
+        forget(
+            &ForgetInput {
+                modules: &[m],
+                target: &Target {
+                    root: root.to_path_buf(),
+                    home: "/home/test".into(),
+                },
+                privileged: &NoPrivileged::default(),
+                paths,
+                delete,
+            },
+            st,
+            &mut out,
+        )?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
     #[test]
     fn a_directory_selects_its_leftovers_only() {
+        let tmp = tempfile::tempdir().unwrap();
         let m = tracking("app/kept");
         let mut st = state(&["app/kept", "app/old/a", "app/old/b", "other"]);
-        let mut out = Vec::new();
-        let n = forget(&[&m], &[home("app")], &mut st, &mut out).unwrap();
-        assert_eq!(n, 2);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "forgot ~/app/old/a\nforgot ~/app/old/b\n"
-        );
+        let out = run(&m, tmp.path(), &[home("app")], false, &mut st).unwrap();
+        assert_eq!(out, "forgot ~/app/old/a\nforgot ~/app/old/b\n");
         assert_eq!(st.paths(), [home("app/kept"), home("other")]);
     }
 
     #[test]
     fn a_tracked_or_unknown_path_is_refused_before_anything_is_dropped() {
+        let tmp = tempfile::tempdir().unwrap();
         let m = tracking("kept");
         let mut st = state(&["kept", "old"]);
         for bad in ["kept", "never-synced"] {
-            let err =
-                forget(&[&m], &[home("old"), home(bad)], &mut st, &mut Vec::new()).unwrap_err();
+            let err = run(&m, tmp.path(), &[home("old"), home(bad)], false, &mut st).unwrap_err();
             assert_eq!(
                 err.to_string(),
                 format!("~/{bad} is not a leftover file: `domus status` lists them")
             );
             assert_eq!(st.len(), 2);
+        }
+    }
+
+    #[test]
+    fn delete_removes_unchanged_files_and_forgets_gone_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let live = |rel: &str| tmp.path().join("home/test").join(rel);
+        put(&live("old/a"), "x", 0o644);
+        put(&live("kept"), "x", 0o644);
+        let m = tracking("kept");
+        let mut st = state(&["kept", "old/a", "old/gone"]);
+        let out = run(&m, tmp.path(), &[home("old")], true, &mut st).unwrap();
+        assert_eq!(out, "deleted ~/old/a\nforgot ~/old/gone\n");
+        assert!(!live("old/a").exists());
+        assert!(live("kept").exists());
+        assert_eq!(st.paths(), [home("kept")]);
+    }
+
+    #[test]
+    fn delete_refuses_a_changed_file_before_touching_anything() {
+        let m = tracking("kept");
+        // `None`: a directory took the file's place.
+        for (name, b) in [
+            ("content", Some(("y", 0o644))),
+            ("mode", Some(("x", 0o600))),
+            ("kind", None),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let live = |rel: &str| tmp.path().join("home/test").join(rel);
+            put(&live("a"), "x", 0o644);
+            match b {
+                Some((data, mode)) => put(&live("b"), data, mode),
+                None => fs::create_dir_all(live("b")).unwrap(),
+            }
+            let mut st = state(&["a", "b"]);
+            let err = run(&m, tmp.path(), &[home("a"), home("b")], true, &mut st).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "~/b changed since domus last synced it: delete it by hand, or `domus forget` \
+                 it without --delete",
+                "{name}"
+            );
+            assert!(live("a").exists(), "{name}");
+            assert_eq!(st.len(), 2, "{name}");
         }
     }
 }

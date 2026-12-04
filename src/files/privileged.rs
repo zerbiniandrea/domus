@@ -44,8 +44,8 @@ pub trait Privileged {
     /// Renames `from` to `to`, replacing `to` itself if it is a file or symlink, never
     /// moving into it (`mv -T <from> <to>`).
     fn rename(&self, from: &Path, to: &Path) -> Result<()>;
-    /// Removes the symlink at `path` (`rm <path>`; refuses directories).
-    fn remove_symlink(&self, path: &Path) -> Result<()>;
+    /// Removes the file or symlink at `path` (`rm <path>`; refuses directories).
+    fn remove(&self, path: &Path) -> Result<()>;
 }
 
 /// The real [`Privileged`]: shells out to `sudo` (`test`, `find`, `stat`, `cat`, `install`,
@@ -383,7 +383,7 @@ impl Privileged for Sudo {
         Self::checked(&Tools::current().rename(from, to)).map(drop)
     }
 
-    fn remove_symlink(&self, path: &Path) -> Result<()> {
+    fn remove(&self, path: &Path) -> Result<()> {
         Self::checked(&argv(&["rm".as_ref(), "--".as_ref(), path.as_os_str()])).map(drop)
     }
 }

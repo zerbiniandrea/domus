@@ -100,6 +100,7 @@ domus status          # tracked files out of sync, leftover files (exit 0/2)
 domus fetch           # copy files edited live back into the repo
 domus fetch ~/.config/kitty
 domus forget /etc/x   # stop listing a leftover file, keep it
+domus forget --delete ~/.config/kitty   # … delete the leftovers, if unchanged
 domus adopt -n        # which stow symlinks would be replaced by real files
 domus adopt           # … replace them
 domus why kitty       # module kitty, and every module declaring package kitty
@@ -116,12 +117,14 @@ copies it into the repo, commit. Or edit the repo copy and `domus apply`.
 
 ### Leftovers
 
-domus never deletes files. When a module is disabled or deleted (or a `track` entry
-removed), the files it synced stay on the machine, and `plan` and `status` list them as
-leftovers (`status` exits 2). Delete what you no longer want; the next `apply` stops
+domus never deletes files on its own. When a module is disabled or deleted (or a `track`
+entry removed), the files it synced stay on the machine, and `plan` and `status` list them
+as leftovers (`status` exits 2). Delete what you no longer want; the next `apply` stops
 listing it. To keep a file but stop hearing about it, `domus forget <path>` (a directory
-selects every leftover under it). Packages and enabled units are not tracked this way:
-remove them by hand.
+selects every leftover under it). `domus forget --delete <path>` deletes the files as
+well, but only those still exactly as domus last synced them; if one was edited, nothing
+is deleted. Emptied directories are left in place. Packages and enabled units are not
+tracked this way: remove them by hand.
 
 ### Migrating from GNU stow
 

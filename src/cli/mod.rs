@@ -94,11 +94,15 @@ pub enum Command {
         dry_run: bool,
     },
     /// Stop reporting leftover files (no longer tracked by any module); the files stay
+    /// unless --delete
     Forget {
         /// Leftover files or directories (~/…, absolute, or relative to the current
         /// directory; absolute paths are inside --root)
         #[arg(required = true)]
         paths: Vec<PathBuf>,
+        /// Also delete the files, if unchanged since domus last synced them
+        #[arg(long)]
+        delete: bool,
     },
     /// Explain a module, a package or a tracked path from the config
     Why {
@@ -188,7 +192,7 @@ pub fn run(cli: &Cli) -> Result<Outcome> {
         Command::Status { diff } => cmd_status(&ws, opts(*diff)),
         Command::Fetch { paths, force } => cmd_fetch(&ws, paths, *force),
         Command::Adopt { paths, dry_run } => cmd_adopt(&ws, paths, *dry_run),
-        Command::Forget { paths } => cmd_forget(&ws, paths),
+        Command::Forget { paths, delete } => cmd_forget(&ws, paths, *delete),
         Command::Why { name } => cmd_why(&ws, name, opts(false)),
     }
 }
@@ -355,7 +359,7 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool) -> Result<Outcome> 
     Ok(Outcome::Clean)
 }
 
-fn cmd_forget(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
+fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool) -> Result<Outcome> {
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
@@ -363,8 +367,20 @@ fn cmd_forget(ws: &Workspace, paths: &[PathBuf]) -> Result<Outcome> {
         .collect::<Result<Vec<_>>>()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
-    forget::forget(&modules, &tracked, &mut state, &mut io::stdout().lock())?;
+    let forgotten = forget::forget(
+        &forget::ForgetInput {
+            modules: &modules,
+            target: &ws.target,
+            privileged: &Sudo,
+            paths: &tracked,
+            delete,
+        },
+        &mut state,
+        &mut io::stdout().lock(),
+    );
+    // Saved on failure too: a failed delete keeps the records dropped before it.
     state.save(&ws.target).context("cannot save the state")?;
+    forgotten?;
     Ok(Outcome::Clean)
 }
 

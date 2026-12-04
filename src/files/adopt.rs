@@ -550,7 +550,7 @@ pub fn materialize(
                     }
                 }
             }
-            p.remove_symlink(link)?;
+            p.remove(link)?;
             p.rename(&tmp, link)
         }
     }
@@ -926,7 +926,7 @@ mod tests {
         assert!(matches!(&calls[1], Call::Rename { to, .. } if *to == link_f));
         assert!(matches!(&calls[2], Call::MakeDir { .. }));
         assert!(matches!(&calls[3], Call::Install { data, .. } if data == b"g\n"));
-        assert_eq!(calls[4], Call::RemoveSymlink(link_d.clone()));
+        assert_eq!(calls[4], Call::Remove(link_d.clone()));
         assert!(matches!(&calls[5], Call::Rename { to, .. } if *to == link_d));
         assert!(fs::symlink_metadata(&link_f).unwrap().is_symlink());
     }

@@ -681,7 +681,7 @@ pub(crate) mod testutil {
         fn rename(&self, _from: &Path, to: &Path) -> Result<()> {
             Err(self.fail(to))
         }
-        fn remove_symlink(&self, path: &Path) -> Result<()> {
+        fn remove(&self, path: &Path) -> Result<()> {
             Err(self.fail(path))
         }
     }

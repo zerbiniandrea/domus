@@ -343,12 +343,12 @@ as skipped, like the AUR packages.
   Deletions are never propagated automatically.
 - **Leftovers.** A state record that lies within no enabled module's `track` entry and is
   none of their unit files (on the current platform) is a leftover: the module was disabled
-  or deleted, runs on other platforms only, or the entry was removed. domus never deletes
-  it. While the live path exists (any kind of entry, looked up through sudo when
+  or deleted, runs on other platforms only, or the entry was removed. domus deletes it
+  only when asked (`domus forget --delete`). While the live path exists (any kind of entry, looked up through sudo when
   unreadable) `plan` lists it under `files` (`? /etc/x: leftover, no enabled module tracks
   it: delete it or `domus forget` it`, a `leftover file` note in the summary, not a change)
   and `status` too (exit 2). Once it is gone, `apply` drops the record (no output). `domus
-  forget` drops records while keeping the files. Re-enabling the module before either
+  forget` drops records while keeping the files, `--delete` deletes them too. Re-enabling the module before either
   finds its bases still there. Packages and units are not recorded, so they leave no
   leftovers: domus does not know which of them it installed or enabled.
 - Writes: atomic (write temp file in the target dir, fsync, rename), create parent dirs,
@@ -366,7 +366,7 @@ as skipped, like the AUR packages.
   | write | `install -D -m <mode> -- src dest` | `mkdir -p -- <parent>`, `install -m <mode> -- src dest` |
   | make a directory | `install -d -m <mode> -- d` | same |
   | rename | `mv -T -- from to` | `mv -h -- from to` |
-  | remove a symlink | `rm -- p` | same |
+  | remove a file or symlink | `rm -- p` | same |
 
   Per-OS command variants were chosen over re-running domus itself under sudo (a hidden
   internal subcommand): the variants keep Linux exactly as it was, need no protocol
@@ -553,12 +553,21 @@ Output is colored (plain ANSI) only when stdout is a terminal and `NO_COLOR` is 
   right before it is written (the live content copied must be the one classified, the repo
   copy must still have its classified hash); otherwise fetch stops there (exit 1) and saves
   the state of what was fetched so far.
-- `domus forget <path>…` — drop leftover files from the state (see "Leftovers"); the
-  live files are left as they are. At least one path; path forms as for `fetch`, a
-  directory selecting every leftover under it, whether its live file exists or not. A
-  path selecting no leftover (tracked, never synced, or already forgotten) → ``<path> is
-  not a leftover file: `domus status` lists them``, before anything is dropped. Prints
-  `forgot <path>` per record, saves the state, exit 0.
+- `domus forget <path>… [--delete]` — drop leftover files from the state (see
+  "Leftovers"); the live files are left as they are. At least one path; path forms as for
+  `fetch`, a directory selecting every leftover under it, whether its live file exists or
+  not. A path selecting no leftover (tracked, never synced, or already forgotten) →
+  ``<path> is not a leftover file: `domus status` lists them``, before anything is
+  dropped. Prints `forgot <path>` per record, saves the state, exit 0.
+  - `--delete` also deletes each selected live file (`rm` under sudo for system files),
+    but only one domus last synced: a regular file whose hash (content and mode) equals
+    its base. Anything else (edited, chmod-ed, replaced by a directory or symlink) →
+    ``<path> changed since domus last synced it: delete it by hand, or `domus forget` it
+    without --delete``, checked for every selected file before anything is dropped or
+    deleted. A live file already gone is just forgotten. Prints `deleted <path>` or
+    `forgot <path>` per record. Emptied parent directories stay: domus does not know
+    which ones it created. A failed delete stops there (exit 1), keeping the records
+    dropped before it.
 - `domus adopt [<path>…] [--dry-run]` — migrate from GNU stow (or any symlink farm):
   replace live symlinks under tracked paths with real copies of what they point to. Path
   selection as for `fetch` (a path inside a tracked directory narrows the scan to it);

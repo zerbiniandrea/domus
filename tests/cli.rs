@@ -237,6 +237,34 @@ fn disabled_module_leaves_leftovers_until_deleted_or_forgotten() {
 }
 
 #[test]
+fn forget_delete_removes_unchanged_leftovers_only() {
+    let env = Env::standard();
+    env.domus(&["apply", "--yes"]).assert().success();
+    env.write("cfg/modules/base/module.toml", "description = \"Base\"\n");
+    env.write(
+        "cfg/modules/kitty/module.toml",
+        "description = \"Terminal\"\ndisabled = true\n\n[files]\ntrack = [\"~/.config/kitty\"]\n",
+    );
+
+    // Edited after domus wrote it: refused, and nothing else is deleted.
+    env.write("root/etc/hostname", "edited\n");
+    env.domus(&["forget", "--delete", "/etc/hostname", "~/.config/kitty"])
+        .assert()
+        .code(1)
+        .stderr(
+            "error: /etc/hostname changed since domus last synced it: delete it by hand, or \
+             `domus forget` it without --delete\n",
+        );
+    assert!(env.path(KITTY_LIVE).exists());
+
+    let out = env.stdout(&["forget", "--delete", "~/.config/kitty"], 0);
+    assert_eq!(out, "deleted ~/.config/kitty/kitty.conf\n");
+    assert!(!env.path(KITTY_LIVE).exists());
+    assert_eq!(env.read("root/etc/hostname"), "edited\n");
+    assert!(!env.read(STATE).contains("kitty"));
+}
+
+#[test]
 fn fetch_path_forms_and_untracked() {
     let env = Env::standard();
     env.domus(&["apply", "--yes"]).assert().success();

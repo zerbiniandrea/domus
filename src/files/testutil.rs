@@ -42,7 +42,7 @@ pub(crate) enum Call {
         from: PathBuf,
         to: PathBuf,
     },
-    RemoveSymlink(PathBuf),
+    Remove(PathBuf),
 }
 
 /// A [`Privileged`] that never touches the system: it records calls and serves canned
@@ -105,10 +105,10 @@ impl Privileged for FakePrivileged {
         Ok(())
     }
 
-    fn remove_symlink(&self, path: &Path) -> Result<()> {
+    fn remove(&self, path: &Path) -> Result<()> {
         self.calls
             .borrow_mut()
-            .push(Call::RemoveSymlink(path.to_path_buf()));
+            .push(Call::Remove(path.to_path_buf()));
         Ok(())
     }
 }

@@ -26,7 +26,26 @@ pub fn read_live(
     target: &Target,
     privileged: &dyn Privileged,
 ) -> Result<Option<FileContent>> {
-    read_file(&entry.live, escalation_for(target, &entry.live, privileged))
+    read_live_path(&entry.live, target, privileged)
+}
+
+/// Reads the live file at `live`; `None` when it does not exist. Escalates like
+/// [`read_live`].
+pub fn read_live_path(
+    live: &Path,
+    target: &Target,
+    privileged: &dyn Privileged,
+) -> Result<Option<FileContent>> {
+    read_file(live, escalation_for(target, live, privileged))
+}
+
+/// Deletes the live file at `live`. On the live system, paths outside the home go
+/// through [`Privileged::remove`].
+pub fn remove_live(live: &Path, target: &Target, privileged: &dyn Privileged) -> Result<()> {
+    match escalation_for(target, live, privileged) {
+        Some(esc) => esc.remove(live),
+        None => fs::remove_file(live).map_err(FilesError::io("delete", live)),
+    }
 }
 
 /// `apply` for one entry: copies the repo file over the live one (repo → live) and
@@ -299,6 +318,25 @@ mod tests {
         let content = FileContent::new(b"data".to_vec(), 0o644);
         assert!(write_atomic(&dest, &content).is_err());
         assert_eq!(dir_listing(tmp.path()), ["dest"]);
+    }
+
+    #[test]
+    fn remove_live_goes_through_privileged_outside_home_only() {
+        let fake = FakePrivileged::default();
+        let live_system = Target {
+            root: "/".into(),
+            home: "/home/test".into(),
+        };
+        let sys = Path::new("/nonexistent-domus-test/etc/x.conf");
+        remove_live(sys, &live_system, &fake).unwrap();
+        assert_eq!(fake.calls(), [Call::Remove(sys.to_path_buf())]);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("etc/x.conf");
+        put(&file, "x", 0o644);
+        remove_live(&file, &target(tmp.path()), &fake).unwrap();
+        assert!(!file.exists());
+        assert_eq!(fake.calls().len(), 1);
     }
 
     #[test]
