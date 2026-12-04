@@ -7,7 +7,9 @@ use crate::model::{PackageSpec, Step, UnitFile, UnitScope, UnitSpec};
 
 /// A temp config dir; `files` are `(relative path, contents)`.
 fn tree(files: &[(&str, &str)]) -> TempDir {
-    let tmp = tempfile::tempdir().unwrap();
+    // Canonical, so paths in errors match whether or not the code canonicalized them
+    // (on macOS the temp dir sits behind the `/var` -> `/private/var` symlink).
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     for (rel, contents) in files {
         let path = tmp.path().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
