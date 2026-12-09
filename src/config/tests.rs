@@ -132,13 +132,15 @@ session = { script = "scripts/session.sh" }
     assert_eq!(
         m.steps[&StepPhase::System],
         Step {
-            command: StepCommand::Inline("sysctl --system".into())
+            command: StepCommand::Inline("sysctl --system".into()),
+            on_change: false
         }
     );
     assert_eq!(
         m.steps[&StepPhase::Session],
         Step {
-            command: StepCommand::Script(PathBuf::from("scripts/session.sh"))
+            command: StepCommand::Script(PathBuf::from("scripts/session.sh")),
+            on_change: false
         }
     );
 }
@@ -637,6 +639,49 @@ fn bad_step_shape() {
     let tmp = single("description = \"x\"\n[steps]\nsystem = [\"a\"]\n");
     let err = load_err(&tmp);
     assert!(err.contains("a string or a table"), "{err}");
+}
+
+#[test]
+fn step_table_with_command_and_on_change() {
+    let tmp = single(
+        "description = \"x\"\n[steps]\nsystem = { command = \"sysctl --system\", on_change = true }\n",
+    );
+    let config = load(tmp.path(), Platform::Arch).unwrap();
+    assert_eq!(
+        config.modules[&ModuleName("m".into())].steps[&StepPhase::System],
+        Step {
+            command: StepCommand::Inline("sysctl --system".into()),
+            on_change: true
+        }
+    );
+}
+
+#[test]
+fn bad_step_tables() {
+    let cases = [
+        ("system = {}", "`steps.system`: set `command` or `script`"),
+        (
+            "system = { command = \"a\", script = \"b\" }",
+            "`steps.system`: set `command` or `script`, not both",
+        ),
+        (
+            "system = { command = \" \" }",
+            "`steps.system.command`: inline command must not be empty",
+        ),
+        (
+            "prepare = { command = \"a\", on_change = true }",
+            "`steps.prepare.on_change`: a `prepare` step runs before the files are written: \
+             use `on_change` on a `system` or `session` step",
+        ),
+    ];
+    for (step, message) in cases {
+        let tmp = single(&format!("description = \"x\"\n[steps]\n{step}\n"));
+        assert_eq!(
+            load_err(&tmp),
+            format!("[CONFIG]/modules/m/module.toml: {message}"),
+            "{step}"
+        );
+    }
 }
 
 #[test]
@@ -1170,13 +1215,15 @@ fn effective_module_is_top_level_plus_the_platform_block() {
             (
                 StepPhase::Prepare,
                 Step {
-                    command: StepCommand::Inline("echo top".into())
+                    command: StepCommand::Inline("echo top".into()),
+                    on_change: false
                 }
             ),
             (
                 StepPhase::System,
                 Step {
-                    command: StepCommand::Inline("echo debian".into())
+                    command: StepCommand::Inline("echo debian".into()),
+                    on_change: false
                 }
             ),
         ])

@@ -392,17 +392,19 @@ pub fn build(input: &PlanInput<'_>) -> Result<Plan> {
     let packages = plan_packages(&modules, input)?;
     let aur_bootstrap = plan_aur_bootstrap(&packages, input)?;
     let reloads = plan_reloads(&modules, &files, input);
+    let [prepare, system, session] = [StepPhase::Prepare, StepPhase::System, StepPhase::Session]
+        .map(|phase| plan_steps(&modules, phase, &files, input.target, &step_ctx));
     Ok(Plan {
-        prepare: plan_steps(&modules, StepPhase::Prepare, input.target, &step_ctx),
+        prepare,
         packages,
         aur_bootstrap,
         files,
         file_warnings,
         leftovers,
-        system: plan_steps(&modules, StepPhase::System, input.target, &step_ctx),
+        system,
         reloads,
         units: plan_units(&modules, input)?,
-        session: plan_steps(&modules, StepPhase::Session, input.target, &step_ctx),
+        session,
         disabled: input.config.disabled().cloned().collect(),
         other_platforms: input.config.other_platforms().cloned().collect(),
         other_machines: input.config.other_machines().cloned().collect(),
@@ -553,6 +555,7 @@ fn file_action(inspection: &Inspection, force: bool) -> FileAction {
 fn plan_steps(
     modules: &[&Module],
     phase: StepPhase,
+    files: &[FilePlan],
     target: &Target,
     ctx: &StepContext<'_>,
 ) -> Vec<StepPlan> {
@@ -564,10 +567,21 @@ fn plan_steps(
                 module: m.name.clone(),
                 phase,
                 step: step.clone(),
-                skip: skip.clone(),
+                skip: skip
+                    .clone()
+                    .or_else(|| on_change_skip_reason(m, step, files)),
             })
         })
         .collect()
+}
+
+/// Why an `on_change` step of `module` will not run: the plan writes no tracked file of
+/// the module.
+fn on_change_skip_reason(module: &Module, step: &Step, files: &[FilePlan]) -> Option<String> {
+    let writes = files
+        .iter()
+        .any(|f| f.entry.module == module.name && matches!(f.action, FileAction::Write { .. }));
+    (step.on_change && !writes).then(|| "no tracked file of the module changes".to_owned())
 }
 
 /// One [`ReloadPlan`] per scope with unit files to write.
@@ -829,6 +843,7 @@ pub(crate) mod testutil {
             phase,
             Step {
                 command: StepCommand::Inline(cmd.into()),
+                on_change: false,
             },
         );
     }

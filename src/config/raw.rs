@@ -144,16 +144,19 @@ pub(super) struct RawUnits {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RawSteps {
-    pub(super) prepare: Option<StringOr<RawScript>>,
-    pub(super) system: Option<StringOr<RawScript>>,
-    pub(super) session: Option<StringOr<RawScript>>,
+    pub(super) prepare: Option<StringOr<RawStep>>,
+    pub(super) system: Option<StringOr<RawStep>>,
+    pub(super) session: Option<StringOr<RawStep>>,
 }
 
-/// `{ script = "rel/path" }`.
+/// `{ script = "rel/path" }` or `{ command = "..." }`, with an optional `on_change`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct RawScript {
-    pub(super) script: String,
+pub(super) struct RawStep {
+    pub(super) script: Option<String>,
+    pub(super) command: Option<String>,
+    #[serde(default)]
+    pub(super) on_change: bool,
 }
 
 /// Either a bare string or a table deserialized as `T`.

@@ -725,6 +725,7 @@ mod tests {
             phase,
             step: crate::model::Step {
                 command: StepCommand::Inline(cmd.into()),
+                on_change: false,
             },
             skip: skip.map(Into::into),
         };

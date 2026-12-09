@@ -9,7 +9,7 @@ use walkdir::WalkDir;
 
 use super::ConfigError;
 use super::raw::{
-    RawBlock, RawFiles, RawModule, RawPackages, RawProfile, RawScript, RawSteps, RawUnits, StringOr,
+    RawBlock, RawFiles, RawModule, RawPackages, RawProfile, RawStep, RawSteps, RawUnits, StringOr,
 };
 use crate::backend::naming;
 use crate::model::{
@@ -138,7 +138,7 @@ impl Ctx<'_> {
         ] {
             if let Some(step) = step {
                 let key = format!("{prefix}steps.{phase}");
-                steps.insert(phase, self.step(&key, module_dir, step)?);
+                steps.insert(phase, self.step(&key, phase, module_dir, step)?);
             }
         }
         Ok(steps)
@@ -147,22 +147,48 @@ impl Ctx<'_> {
     fn step(
         &self,
         key: &str,
+        phase: StepPhase,
         module_dir: &Path,
-        raw: StringOr<RawScript>,
+        raw: StringOr<RawStep>,
     ) -> Result<Step, ConfigError> {
-        match raw {
-            StringOr::String(cmd) if cmd.trim().is_empty() => {
-                Err(self.invalid(key, "inline command must not be empty"))
+        let (command, on_change) = match raw {
+            StringOr::String(cmd) => (self.inline(key, cmd)?, false),
+            StringOr::Table(table) => {
+                (self.step_command(key, module_dir, &table)?, table.on_change)
             }
-            StringOr::String(cmd) => Ok(Step {
-                command: StepCommand::Inline(cmd),
-            }),
-            StringOr::Table(RawScript { script }) => script_path(module_dir, &script)
-                .map(|path| Step {
-                    command: StepCommand::Script(path),
-                })
-                .map_err(|why| self.invalid(format!("{key}.script"), why)),
+        };
+        if on_change && phase == StepPhase::Prepare {
+            return Err(self.invalid(
+                format!("{key}.on_change"),
+                "a `prepare` step runs before the files are written: \
+                 use `on_change` on a `system` or `session` step",
+            ));
         }
+        Ok(Step { command, on_change })
+    }
+
+    /// The `command` or the `script` of a step table: exactly one of them.
+    fn step_command(
+        &self,
+        key: &str,
+        module_dir: &Path,
+        table: &RawStep,
+    ) -> Result<StepCommand, ConfigError> {
+        match (&table.command, &table.script) {
+            (Some(cmd), None) => self.inline(&format!("{key}.command"), cmd.clone()),
+            (None, Some(script)) => script_path(module_dir, script)
+                .map(StepCommand::Script)
+                .map_err(|why| self.invalid(format!("{key}.script"), why)),
+            (Some(_), Some(_)) => Err(self.invalid(key, "set `command` or `script`, not both")),
+            (None, None) => Err(self.invalid(key, "set `command` or `script`")),
+        }
+    }
+
+    fn inline(&self, key: &str, cmd: String) -> Result<StepCommand, ConfigError> {
+        if cmd.trim().is_empty() {
+            return Err(self.invalid(key, "inline command must not be empty"));
+        }
+        Ok(StepCommand::Inline(cmd))
     }
 
     /// The keys of the top level (`prefix` empty) or of a platform block (`prefix`

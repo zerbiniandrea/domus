@@ -80,7 +80,7 @@ If you install from a live ISO with `--root /mnt`, run `domus init` later on the
 
 Files in sync and enabled units are not listed. `--diff` or `-v` adds unified diffs. A line before the summary names the disabled modules, and lines after it name the modules for other platforms and for other machines.
 
-Steps run on every `apply`, so `plan` does not list them one by one. A `steps:` line before the summary names the modules whose steps run, and a `skipped steps:` line names the others, with the reason. `-v` lists each step under its phase instead. When steps are the only work, the summary says `Nothing to change.`
+Steps run on every `apply` (an `on_change` step only when a file of its module changes: see [Steps](steps.md)), so `plan` does not list them one by one. A `steps:` line before the summary names the modules whose steps run, and a `skipped steps:` line names the others, with the reason. `-v` lists each step under its phase instead. When steps are the only work, the summary says `Nothing to change.`
 
 `plan` exits with 2 if there are packages to install, files to write, units to enable, conflicts or an AUR helper to build. Steps, live-changed files and leftover files do not count, because `apply` does not change them or runs them every time.
 

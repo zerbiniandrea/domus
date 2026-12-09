@@ -187,6 +187,9 @@ impl fmt::Display for StepPhase {
 pub struct Step {
     /// What the step runs.
     pub command: StepCommand,
+    /// Run only when `apply` writes a tracked file of the module. Never set on a `prepare`
+    /// step, which runs before the files.
+    pub on_change: bool,
 }
 
 /// What a step runs.

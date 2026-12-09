@@ -876,6 +876,35 @@ mod tests {
     }
 
     #[test]
+    fn on_change_step_runs_only_when_a_file_of_its_module_is_written() {
+        let mut w = World::new();
+        for m in ["a", "b"] {
+            let module = w.module(m);
+            track_home(module, &format!(".config/{m}"));
+            step(module, StepPhase::System, &format!("echo {m}"));
+            module.steps.get_mut(&StepPhase::System).unwrap().on_change = true;
+        }
+        w.repo("a", ".config/a", "new\n", 0o644);
+        w.repo("b", ".config/b", "same\n", 0o644);
+        w.live(".config/b", "same\n", 0o644);
+        let runner = FakeRunner::new();
+        let o = plan_and_apply(&w, &runner, false);
+        assert_eq!(o.result.unwrap().steps, 1);
+        let run: Vec<String> = runner
+            .invocations()
+            .iter()
+            .map(|i| i.cmd.to_string())
+            .collect();
+        assert_eq!(run, ["bash -euo pipefail -c 'echo a'"]);
+        assert!(
+            o.out
+                .contains("skipping system step of b: no tracked file of the module changes"),
+            "{}",
+            o.out
+        );
+    }
+
+    #[test]
     fn state_saved_after_partial_failure() {
         let mut w = World::new();
         let m = w.module("m");
