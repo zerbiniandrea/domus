@@ -656,8 +656,8 @@ pub(crate) mod testutil {
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{EntryKind, FileContent, FilesError, Privileged, Result};
     use crate::model::{
-        Config, Module, ModuleName, Profile, Step, StepPhase, Target, TrackedPath, UnitFile,
-        UnitScope, UnitSpec,
+        Config, Module, ModuleName, Profile, Step, StepCommand, StepPhase, Target, TrackedPath,
+        UnitFile, UnitScope, UnitSpec,
     };
 
     /// A [`Privileged`] that must never be called (non-`/` roots never escalate).
@@ -825,7 +825,12 @@ pub(crate) mod testutil {
     }
 
     pub(crate) fn step(m: &mut Module, phase: StepPhase, cmd: &str) {
-        m.steps.insert(phase, Step::Inline(cmd.into()));
+        m.steps.insert(
+            phase,
+            Step {
+                command: StepCommand::Inline(cmd.into()),
+            },
+        );
     }
 
     pub(crate) fn put(path: &Path, data: &str, mode: u32) {

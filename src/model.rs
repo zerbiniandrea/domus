@@ -184,7 +184,14 @@ impl fmt::Display for StepPhase {
 
 /// A shell hook.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Step {
+pub struct Step {
+    /// What the step runs.
+    pub command: StepCommand,
+}
+
+/// What a step runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepCommand {
     /// Run with `bash -euo pipefail -c <command>`.
     Inline(String),
     /// Script path relative to the module directory.

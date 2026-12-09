@@ -7,7 +7,7 @@ use std::io::Write;
 use crate::apply::Applied;
 use crate::backend::naming;
 use crate::files::{ExpandWarning, FileContent, Inspection, Status, unified_diff};
-use crate::model::{Step, TrackedPath};
+use crate::model::{StepCommand, TrackedPath};
 use crate::plan::{
     FileAction, FilePlan, PackagePlan, PackageStep, Plan, ReloadPlan, StepPlan, Summary, UnitAction,
 };
@@ -456,8 +456,8 @@ fn steps(o: &mut Out, phase: &str, steps: &[StepPlan]) {
     }
     o.header(phase);
     for s in steps {
-        let what = match &s.step {
-            Step::Inline(cmd) => {
+        let what = match &s.step.command {
+            StepCommand::Inline(cmd) => {
                 let mut lines = cmd.trim().lines();
                 let first = lines.next().unwrap_or_default();
                 if lines.next().is_some() {
@@ -466,7 +466,7 @@ fn steps(o: &mut Out, phase: &str, steps: &[StepPlan]) {
                     first.to_owned()
                 }
             }
-            Step::Script(path) => format!("script {}", path.display()),
+            StepCommand::Script(path) => format!("script {}", path.display()),
         };
         match &s.skip {
             None => o.item(">", Paint::Cyan, &format!("{}: {what}", s.module)),
@@ -723,7 +723,9 @@ mod tests {
         let step = |module: &str, phase, cmd: &str, skip: Option<&str>| StepPlan {
             module: ModuleName(module.into()),
             phase,
-            step: Step::Inline(cmd.into()),
+            step: crate::model::Step {
+                command: StepCommand::Inline(cmd.into()),
+            },
             skip: skip.map(Into::into),
         };
         let p = Plan {

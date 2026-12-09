@@ -227,7 +227,7 @@ impl Run<'_, '_> {
                 .get(&s.module)
                 .with_context(|| format!("module `{}` is not in the config", s.module))?;
             self.say(format_args!("running {} step of {}", s.phase, s.module))?;
-            match run_step(module, s.phase, &s.step, &step_ctx)? {
+            match run_step(module, s.phase, &s.step.command, &step_ctx)? {
                 StepOutcome::Ran => self.applied.steps += 1,
                 StepOutcome::Skipped { reason } => {
                     self.skipped(format_args!("    skipped: {reason}"))?;

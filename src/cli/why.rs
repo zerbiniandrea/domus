@@ -10,7 +10,8 @@ use super::fetch::tracked_from_arg;
 use super::render::{Out, Paint, RenderOptions};
 use crate::backend::naming;
 use crate::model::{
-    Config, Items, Module, ModuleName, Platform, Source, Step, Target, TrackedPath, UnitFile,
+    Config, Items, Module, ModuleName, Platform, Source, Step, StepCommand, Target, TrackedPath,
+    UnitFile,
 };
 
 /// Width of the key column in a module section.
@@ -260,8 +261,8 @@ fn module_section(o: &mut Out, config: &Config, module: &Module) {
 
 /// The first line of an inline command (`…` when there are more), or `script <path>`.
 fn step_short(step: &Step) -> String {
-    match step {
-        Step::Inline(cmd) => {
+    match &step.command {
+        StepCommand::Inline(cmd) => {
             let mut lines = cmd.trim().lines();
             let first = lines.next().unwrap_or_default();
             if lines.next().is_some() {
@@ -270,7 +271,7 @@ fn step_short(step: &Step) -> String {
                 first.to_owned()
             }
         }
-        Step::Script(path) => format!("script {}", path.display()),
+        StepCommand::Script(path) => format!("script {}", path.display()),
     }
 }
 

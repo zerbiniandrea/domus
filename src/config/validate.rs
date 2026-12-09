@@ -13,8 +13,8 @@ use super::raw::{
 };
 use crate::backend::naming;
 use crate::model::{
-    Declared, Items, Module, ModuleName, PackageSpec, Platform, Profile, Source, Step, StepPhase,
-    TrackedPath, UNITS_DIR, UnitFile, UnitScope, UnitSpec,
+    Declared, Items, Module, ModuleName, PackageSpec, Platform, Profile, Source, Step, StepCommand,
+    StepPhase, TrackedPath, UNITS_DIR, UnitFile, UnitScope, UnitSpec,
 };
 
 /// Builds `ConfigError::Invalid` for one file.
@@ -154,9 +154,13 @@ impl Ctx<'_> {
             StringOr::String(cmd) if cmd.trim().is_empty() => {
                 Err(self.invalid(key, "inline command must not be empty"))
             }
-            StringOr::String(cmd) => Ok(Step::Inline(cmd)),
+            StringOr::String(cmd) => Ok(Step {
+                command: StepCommand::Inline(cmd),
+            }),
             StringOr::Table(RawScript { script }) => script_path(module_dir, &script)
-                .map(Step::Script)
+                .map(|path| Step {
+                    command: StepCommand::Script(path),
+                })
                 .map_err(|why| self.invalid(format!("{key}.script"), why)),
         }
     }

@@ -3,7 +3,7 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{PackageSpec, Step, UnitFile, UnitScope, UnitSpec};
+use crate::model::{PackageSpec, Step, StepCommand, UnitFile, UnitScope, UnitSpec};
 
 /// A temp config dir; `files` are `(relative path, contents)`.
 fn tree(files: &[(&str, &str)]) -> TempDir {
@@ -131,11 +131,15 @@ session = { script = "scripts/session.sh" }
     );
     assert_eq!(
         m.steps[&StepPhase::System],
-        Step::Inline("sysctl --system".into())
+        Step {
+            command: StepCommand::Inline("sysctl --system".into())
+        }
     );
     assert_eq!(
         m.steps[&StepPhase::Session],
-        Step::Script(PathBuf::from("scripts/session.sh"))
+        Step {
+            command: StepCommand::Script(PathBuf::from("scripts/session.sh"))
+        }
     );
 }
 
@@ -1163,8 +1167,18 @@ fn effective_module_is_top_level_plus_the_platform_block() {
     assert_eq!(
         m.steps,
         BTreeMap::from([
-            (StepPhase::Prepare, Step::Inline("echo top".into())),
-            (StepPhase::System, Step::Inline("echo debian".into())),
+            (
+                StepPhase::Prepare,
+                Step {
+                    command: StepCommand::Inline("echo top".into())
+                }
+            ),
+            (
+                StepPhase::System,
+                Step {
+                    command: StepCommand::Inline("echo debian".into())
+                }
+            ),
         ])
     );
 

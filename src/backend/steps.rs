@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::model::{Module, Platform, Step, StepPhase, Target};
+use crate::model::{Module, Platform, StepCommand, StepPhase, Target};
 
 use super::error::BackendError;
 use super::runner::{Cmd, CommandRunner};
@@ -53,7 +53,7 @@ pub enum StepOutcome {
     },
 }
 
-/// Runs `step` of `module` at `phase`, attached to the terminal.
+/// Runs the step `command` of `module` at `phase`, attached to the terminal.
 ///
 /// Inline steps run as `bash -euo pipefail -c <command>`, scripts as
 /// `bash -euo pipefail <module dir>/<script>`; the working directory is the module directory
@@ -64,16 +64,16 @@ pub enum StepOutcome {
 pub fn run_step(
     module: &Module,
     phase: StepPhase,
-    step: &Step,
+    command: &StepCommand,
     ctx: &StepContext<'_>,
 ) -> Result<StepOutcome, BackendError> {
     if let Some(reason) = ctx.skip_reason(phase) {
         return Ok(StepOutcome::Skipped { reason });
     }
     let cmd = Cmd::new("bash").args(["-euo", "pipefail"]);
-    let cmd = match step {
-        Step::Inline(command) => cmd.arg("-c").arg(command),
-        Step::Script(script) => cmd.arg(module.dir.join(script)),
+    let cmd = match command {
+        StepCommand::Inline(command) => cmd.arg("-c").arg(command),
+        StepCommand::Script(script) => cmd.arg(module.dir.join(script)),
     };
     let cmd = cmd
         .current_dir(&module.dir)
@@ -151,7 +151,7 @@ mod tests {
         let outcome = run_step(
             &module,
             StepPhase::System,
-            &Step::Inline("sysctl --system".into()),
+            &StepCommand::Inline("sysctl --system".into()),
             &ctx(&fake, &target),
         )
         .unwrap();
@@ -187,7 +187,7 @@ mod tests {
         run_step(
             &module,
             StepPhase::Session,
-            &Step::Script("session.sh".into()),
+            &StepCommand::Script("session.sh".into()),
             &ctx(&fake, &target),
         )
         .unwrap();
@@ -210,7 +210,7 @@ mod tests {
             let outcome = run_step(
                 &module,
                 StepPhase::Session,
-                &Step::Inline("true".into()),
+                &StepCommand::Inline("true".into()),
                 &ctx,
             )
             .unwrap();
@@ -237,7 +237,7 @@ mod tests {
         let outcome = run_step(
             &module(Path::new("/m")),
             StepPhase::Session,
-            &Step::Inline("true".into()),
+            &StepCommand::Inline("true".into()),
             &ctx,
         )
         .unwrap();
@@ -252,7 +252,7 @@ mod tests {
         let err = run_step(
             &module(Path::new("/m")),
             StepPhase::System,
-            &Step::Inline("false".into()),
+            &StepCommand::Inline("false".into()),
             &ctx(&fake, &target),
         )
         .unwrap_err();
@@ -268,7 +268,7 @@ mod tests {
         let target = target();
         let module = module(dir.path());
         let ctx = ctx(&ProcessRunner, &target);
-        let step = Step::Inline(r#"printf '%s|%s' "$DOMUS_MODULE" "$PWD" > out"#.into());
+        let step = StepCommand::Inline(r#"printf '%s|%s' "$DOMUS_MODULE" "$PWD" > out"#.into());
         assert_eq!(
             run_step(&module, StepPhase::System, &step, &ctx).unwrap(),
             StepOutcome::Ran
@@ -280,7 +280,7 @@ mod tests {
         let err = run_step(
             &module,
             StepPhase::System,
-            &Step::Inline("exit 3".into()),
+            &StepCommand::Inline("exit 3".into()),
             &ctx,
         )
         .unwrap_err();
@@ -293,7 +293,7 @@ mod tests {
             run_step(
                 &module,
                 StepPhase::System,
-                &Step::Inline("echo \"$NOPE_UNSET\"".into()),
+                &StepCommand::Inline("echo \"$NOPE_UNSET\"".into()),
                 &ctx
             )
             .is_err()
