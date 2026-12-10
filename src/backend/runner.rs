@@ -390,12 +390,21 @@ mod tests {
         let err = ProcessRunner.output(&cmd).unwrap_err();
         assert!(matches!(err, BackendError::TimedOut { .. }), "{err:?}");
         let pid = fs::read_to_string(&pid_file).unwrap();
-        let alive = Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(!alive.success(), "the child of the shell still runs");
+        // A killed child whose parent is gone is a zombie until another process reaps it,
+        // which can take a moment: a zombie counts as stopped.
+        let running = || {
+            let out = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid.trim()])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while running() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!running(), "the child of the shell still runs");
         let out = ProcessRunner
             .output(
                 &Cmd::new("sh")
