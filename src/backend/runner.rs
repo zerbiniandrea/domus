@@ -205,6 +205,8 @@ impl CommandRunner for ProcessRunner {
                 stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             });
         };
+        // A group of its own, so that a timeout stops what the program started too.
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -265,8 +267,7 @@ fn wait_with_timeout(
             break status;
         }
         if start.elapsed() >= limit {
-            child.kill()?;
-            child.wait()?;
+            kill_group(&mut child)?;
             return Ok(None);
         }
         thread::sleep(Duration::from_millis(10));
@@ -276,6 +277,23 @@ fn wait_with_timeout(
         stdout: stdout.join().unwrap_or_default(),
         stderr: stderr.join().unwrap_or_default(),
     }))
+}
+
+/// Kills `child` and every process in its group (the child leads it), then reaps it.
+fn kill_group(child: &mut Child) -> io::Result<()> {
+    // std cannot signal a group: `kill` with a negative id does. The direct kill after it
+    // covers a system where `kill` is missing.
+    let group = format!("-{}", child.id());
+    Command::new("kill")
+        .args(["-KILL", "--", &group])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok();
+    child.kill().ok();
+    child.wait()?;
+    Ok(())
 }
 
 /// Reads `pipe` to its end on a thread of its own.
@@ -329,6 +347,8 @@ pub(super) fn checked_interactive(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -357,11 +377,25 @@ mod tests {
 
     #[test]
     fn process_runner_kills_a_command_past_its_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pid_file = tmp.path().join("pid");
+        // The shell starts a child and waits for it: the child must be stopped too.
         let cmd = Cmd::new("sh")
-            .args(["-c", "printf hi; exec sleep 5"])
-            .timeout(Duration::from_millis(100));
+            .arg("-c")
+            .arg(format!(
+                "sleep 5 & echo $! > '{}'; wait",
+                pid_file.display()
+            ))
+            .timeout(Duration::from_millis(200));
         let err = ProcessRunner.output(&cmd).unwrap_err();
         assert!(matches!(err, BackendError::TimedOut { .. }), "{err:?}");
+        let pid = fs::read_to_string(&pid_file).unwrap();
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "the child of the shell still runs");
         let out = ProcessRunner
             .output(
                 &Cmd::new("sh")
