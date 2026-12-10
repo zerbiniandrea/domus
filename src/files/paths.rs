@@ -242,8 +242,14 @@ mod tests {
     #[test]
     fn tokens_in_live_paths() {
         let mut t = target(Path::new("/r"));
-        t.tokens.insert("p", Ok("abc".into()));
-        t.tokens.insert("none", Err("no profile".into()));
+        t.tokens
+            .insert("p", crate::model::TokenValue::Found("abc".into()));
+        t.tokens.insert(
+            "none",
+            crate::model::TokenValue::Missing {
+                reason: "no profile".into(),
+            },
+        );
         let tracked = home("ff/{p}/user.js");
         assert_eq!(
             live_path(&t, &tracked).unwrap(),
@@ -260,7 +266,8 @@ mod tests {
         );
         let err = live_path(&t, &home("ff/{other}/x")).unwrap_err();
         assert!(
-            err.to_string().contains("no enabled module defines it"),
+            err.to_string()
+                .contains("no module that runs here defines it"),
             "{err}"
         );
     }
@@ -268,7 +275,8 @@ mod tests {
     #[test]
     fn concrete_paths_get_their_tokens_back() {
         let mut t = target(Path::new("/r"));
-        t.tokens.insert("p", Ok("abc".into()));
+        t.tokens
+            .insert("p", crate::model::TokenValue::Found("abc".into()));
         let entries = [home("ff/{p}/chrome"), home("other")];
         let map = |p: TrackedPath| with_tokens(&t.tokens, &entries, p);
         assert_eq!(

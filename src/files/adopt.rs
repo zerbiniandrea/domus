@@ -825,7 +825,8 @@ mod tests {
     fn links_under_a_token_are_found_at_its_value() {
         let tmp = tempfile::tempdir().unwrap();
         let mut t = target(tmp.path());
-        t.tokens.insert("p", Ok("abc".into()));
+        t.tokens
+            .insert("p", crate::model::TokenValue::Found("abc".into()));
         let live = tmp.path().join("home/test");
         put(&live.join("src/a"), "a", 0o644);
         fs::create_dir_all(live.join("ff/abc/chrome")).unwrap();

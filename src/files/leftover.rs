@@ -123,7 +123,8 @@ mod tests {
     fn records_with_a_token_follow_its_value() {
         let tmp = tempfile::tempdir().unwrap();
         let mut t = target(tmp.path());
-        t.tokens.insert("p", Ok("abc".into()));
+        t.tokens
+            .insert("p", crate::model::TokenValue::Found("abc".into()));
         put(&tmp.path().join("home/test/ff/abc/a"), "x", 0o644);
         let st = state(&[home("ff/{p}/a"), home("ff/{p}/b"), home("ff/{q}/a")]);
         let found = find_leftovers(&[], &t, &st, &FakePrivileged::default()).unwrap();

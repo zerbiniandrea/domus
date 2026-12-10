@@ -190,20 +190,32 @@ impl fmt::Display for TokenSource {
 /// The value of each token of the enabled modules, by name, or why it has none. Built by
 /// [`crate::tokens::resolve`]; a token missing here has no enabled module defining it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Tokens(BTreeMap<String, Result<String, String>>);
+pub struct Tokens(BTreeMap<String, TokenValue>);
+
+/// What a token stands for on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenValue {
+    /// The folder or file name.
+    Found(String),
+    /// No value: the paths that use the token are skipped.
+    Missing {
+        /// Why, for the warning.
+        reason: String,
+    },
+}
 
 impl Tokens {
-    /// Records the value of `name`, or why it has none.
-    pub fn insert(&mut self, name: impl Into<String>, value: Result<String, String>) {
+    /// Records what `name` stands for.
+    pub fn insert(&mut self, name: impl Into<String>, value: TokenValue) {
         self.0.insert(name.into(), value);
     }
 
     /// The value of `name`, or why it has none.
     pub fn value(&self, name: &str) -> Result<&str, String> {
         match self.0.get(name) {
-            Some(Ok(value)) => Ok(value),
-            Some(Err(reason)) => Err(reason.clone()),
-            None => Err("no enabled module defines it".to_owned()),
+            Some(TokenValue::Found(value)) => Ok(value),
+            Some(TokenValue::Missing { reason }) => Err(reason.clone()),
+            None => Err("no module that runs here defines it".to_owned()),
         }
     }
 }

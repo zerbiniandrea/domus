@@ -265,7 +265,10 @@ mod tests {
         let mut w = World::new();
         w.module("ff").track.push(home(".mozilla/{profile}/chrome"));
         let mut target = t("/");
-        target.tokens.insert("profile", Ok("abc.default".into()));
+        target.tokens.insert(
+            "profile",
+            crate::model::TokenValue::Found("abc.default".into()),
+        );
         let cwd = Path::new("/home/me");
         let map = |p: &str| tracked_from_arg(&w.config, &target, Path::new(p), cwd).unwrap();
         assert_eq!(

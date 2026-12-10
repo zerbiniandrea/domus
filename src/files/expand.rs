@@ -501,9 +501,16 @@ mod tests {
     fn tokens_resolve_live_and_stay_in_the_repo() {
         let tmp = tempfile::tempdir().unwrap();
         let mut t = target(tmp.path());
-        t.tokens.insert("profile", Ok("abc.default".into()));
-        t.tokens
-            .insert("gone", Err("`./x.sh` printed nothing".into()));
+        t.tokens.insert(
+            "profile",
+            crate::model::TokenValue::Found("abc.default".into()),
+        );
+        t.tokens.insert(
+            "gone",
+            crate::model::TokenValue::Missing {
+                reason: "`./x.sh` printed nothing".into(),
+            },
+        );
         let m = module(
             "m",
             tmp.path(),
@@ -549,7 +556,8 @@ mod tests {
     fn generated_tokens_match_the_folders_they_stand_for() {
         let tmp = tempfile::tempdir().unwrap();
         let mut t = target(tmp.path());
-        t.tokens.insert("p", Ok("abc".into()));
+        t.tokens
+            .insert("p", crate::model::TokenValue::Found("abc".into()));
         let m = module("m", tmp.path(), &["~/ff"], &["~/ff/{p}/cache"]);
         put(&tmp.path().join("home/test/ff/abc/cache/x"), "x", 0o644);
         put(&tmp.path().join("home/test/ff/abc/user.js"), "u", 0o644);
@@ -561,7 +569,8 @@ mod tests {
     fn one_live_file_under_two_tracked_paths_is_an_error() {
         let tmp = tempfile::tempdir().unwrap();
         let mut t = target(tmp.path());
-        t.tokens.insert("p", Ok("abc".into()));
+        t.tokens
+            .insert("p", crate::model::TokenValue::Found("abc".into()));
         let a = module("a", tmp.path(), &["~/ff/{p}/user.js"], &[]);
         let b = module("b", tmp.path(), &["~/ff/abc/user.js"], &[]);
         put(&tmp.path().join("home/test/ff/abc/user.js"), "u", 0o644);

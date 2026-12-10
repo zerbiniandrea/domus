@@ -12,7 +12,7 @@ use anyhow::{Result, bail};
 
 use crate::backend::{CommandRunner, module_shell};
 use crate::config::MODULE_FILE;
-use crate::model::{Config, Module, Target, TokenSource, Tokens, TrackedPath};
+use crate::model::{Config, Module, Target, TokenSource, TokenValue, Tokens, TrackedPath};
 
 /// How long a token command may run. Every command needs the values, so a command that
 /// hangs would hang domus.
@@ -37,11 +37,14 @@ pub fn resolve(config: &Config, target: &Target, runner: &dyn CommandRunner) -> 
         for (name, source) in &module.tokens {
             let value = match source {
                 TokenSource::Command(command) => {
-                    from_command(config, module, target, runner, command)
+                    match from_command(config, module, target, runner, command) {
+                        Ok(value) => TokenValue::Found(value),
+                        Err(reason) => TokenValue::Missing { reason },
+                    }
                 }
                 TokenSource::Glob(glob) => match from_glob(target, glob) {
-                    Glob::One(name) => Ok(name),
-                    Glob::None(why) => Err(why),
+                    Glob::One(name) => TokenValue::Found(name),
+                    Glob::None(reason) => TokenValue::Missing { reason },
                     Glob::Several(names) => bail!(
                         "{}: `tokens.{name}.glob`: {glob} matches {}: make it match only one",
                         module.dir.join(MODULE_FILE).display(),
