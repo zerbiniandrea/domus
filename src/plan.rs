@@ -756,18 +756,7 @@ pub(crate) mod testutil {
                 name,
                 dir,
                 description: "test".into(),
-                requires: Vec::new(),
-                after: Vec::new(),
-                packages: Vec::new(),
-                track: Vec::new(),
-                generated: Vec::new(),
-                units: Vec::new(),
-                unit_files: Vec::new(),
-                disabled: false,
-                platforms: None,
-                machines: None,
-                declared: crate::model::Declared::default(),
-                steps: BTreeMap::new(),
+                ..Module::default()
             })
         }
 

@@ -53,6 +53,25 @@ pub enum StepOutcome {
     },
 }
 
+/// `bash -euo pipefail`, to be given a command or a script, in the folder of `module`, with
+/// `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR`, `DOMUS_CONFIG` and `DOMUS_PLATFORM`
+/// set: how steps run.
+pub fn module_shell(
+    module: &Module,
+    target: &Target,
+    config_dir: &Path,
+    platform: Platform,
+) -> Cmd {
+    Cmd::new("bash")
+        .args(["-euo", "pipefail"])
+        .current_dir(&module.dir)
+        .env("DOMUS_ROOT", &target.root)
+        .env("DOMUS_MODULE", &module.name.0)
+        .env("DOMUS_MODULE_DIR", &module.dir)
+        .env("DOMUS_CONFIG", config_dir)
+        .env("DOMUS_PLATFORM", platform.name())
+}
+
 /// Runs the step `command` of `module` at `phase`, attached to the terminal.
 ///
 /// Inline steps run as `bash -euo pipefail -c <command>`, scripts as
@@ -70,18 +89,11 @@ pub fn run_step(
     if let Some(reason) = ctx.skip_reason(phase) {
         return Ok(StepOutcome::Skipped { reason });
     }
-    let cmd = Cmd::new("bash").args(["-euo", "pipefail"]);
+    let cmd = module_shell(module, ctx.target, ctx.config_dir, ctx.platform);
     let cmd = match command {
         StepCommand::Inline(command) => cmd.arg("-c").arg(command),
         StepCommand::Script(script) => cmd.arg(module.dir.join(script)),
     };
-    let cmd = cmd
-        .current_dir(&module.dir)
-        .env("DOMUS_ROOT", &ctx.target.root)
-        .env("DOMUS_MODULE", &module.name.0)
-        .env("DOMUS_MODULE_DIR", &module.dir)
-        .env("DOMUS_CONFIG", ctx.config_dir)
-        .env("DOMUS_PLATFORM", ctx.platform.name());
     let status = ctx.runner.interactive(&cmd)?;
     if status.success() {
         Ok(StepOutcome::Ran)
@@ -96,7 +108,7 @@ pub fn run_step(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+
     use std::ffi::OsStr;
     use std::path::PathBuf;
 
@@ -110,18 +122,7 @@ mod tests {
             name: ModuleName("noctalia".into()),
             dir: dir.to_path_buf(),
             description: "test".into(),
-            requires: vec![],
-            after: vec![],
-            packages: vec![],
-            track: vec![],
-            generated: vec![],
-            units: vec![],
-            unit_files: vec![],
-            disabled: false,
-            platforms: None,
-            machines: None,
-            declared: crate::model::Declared::default(),
-            steps: BTreeMap::new(),
+            ..Module::default()
         }
     }
 

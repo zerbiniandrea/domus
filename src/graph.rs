@@ -196,16 +196,8 @@ mod tests {
                         description: "test".to_owned(),
                         requires: names(requires),
                         after: names(after),
-                        packages: Vec::new(),
-                        track: Vec::new(),
-                        generated: Vec::new(),
-                        units: Vec::new(),
-                        unit_files: Vec::new(),
                         disabled: disabled.contains(n),
-                        platforms: None,
-                        machines: None,
-                        declared: crate::model::Declared::default(),
-                        steps: BTreeMap::new(),
+                        ..Module::default()
                     };
                     (name(n), module)
                 })

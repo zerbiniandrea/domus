@@ -66,21 +66,12 @@ mod tests {
             name: ModuleName("m".into()),
             dir: "/cfg/modules/m".into(),
             description: "test".into(),
-            disabled: false,
-            platforms: None,
-            machines: None,
-            declared: crate::model::Declared::default(),
-            requires: Vec::new(),
-            after: Vec::new(),
-            packages: Vec::new(),
             track: track.iter().map(|p| home(p)).collect(),
-            generated: Vec::new(),
-            units: Vec::new(),
             unit_files: vec![UnitFile {
                 scope: UnitScope::User,
                 rel: "a.service".into(),
             }],
-            steps: std::collections::BTreeMap::new(),
+            ..Module::default()
         }
     }
 

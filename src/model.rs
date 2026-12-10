@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// A module's identity: its folder name under `modules/`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 #[serde(transparent)]
 pub struct ModuleName(pub String);
 
@@ -375,6 +376,8 @@ impl Declared {
 /// for the platform of the [`Config`] it was loaded for; [`Module::declared`] keeps every
 /// platform's.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// Tests fill in only the fields they look at.
+#[cfg_attr(test, derive(Default))]
 pub struct Module {
     pub name: ModuleName,
     /// Absolute path of the module directory.

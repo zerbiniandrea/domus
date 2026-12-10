@@ -581,8 +581,6 @@ mod tests {
             name: ModuleName(name.into()),
             dir: PathBuf::from(format!("/cfg/modules/{name}")),
             description: "test".into(),
-            requires: vec![],
-            after: vec![],
             packages: packages
                 .iter()
                 .map(|&(name, source)| PackageSpec {
@@ -590,15 +588,7 @@ mod tests {
                     source,
                 })
                 .collect(),
-            track: vec![],
-            generated: vec![],
-            units: vec![],
-            unit_files: vec![],
-            disabled: false,
-            platforms: None,
-            machines: None,
-            declared: crate::model::Declared::default(),
-            steps: BTreeMap::new(),
+            ..Module::default()
         }
     }
 

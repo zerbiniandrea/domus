@@ -91,7 +91,7 @@ mod tests {
 
     use super::*;
     use crate::files::FileContent;
-    use crate::model::{Declared, ModuleName};
+    use crate::model::ModuleName;
     use crate::plan::testutil::{NoPrivileged, put};
 
     fn home(p: &str) -> TrackedPath {
@@ -103,18 +103,8 @@ mod tests {
             name: ModuleName("m".into()),
             dir: "/cfg/modules/m".into(),
             description: "test".into(),
-            disabled: false,
-            platforms: None,
-            machines: None,
-            declared: Declared::default(),
-            requires: Vec::new(),
-            after: Vec::new(),
-            packages: Vec::new(),
             track: vec![home(path)],
-            generated: Vec::new(),
-            units: Vec::new(),
-            unit_files: Vec::new(),
-            steps: std::collections::BTreeMap::new(),
+            ..Module::default()
         }
     }
 

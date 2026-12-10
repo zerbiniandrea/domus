@@ -423,18 +423,9 @@ mod tests {
             name: ModuleName(name.into()),
             dir: dir.join("cfg/modules").join(name),
             description: "test".into(),
-            requires: Vec::new(),
-            after: Vec::new(),
-            packages: Vec::new(),
             track: track.iter().map(parse).collect(),
             generated: generated.iter().map(parse).collect(),
-            units: Vec::new(),
-            unit_files: Vec::new(),
-            disabled: false,
-            platforms: None,
-            machines: None,
-            declared: crate::model::Declared::default(),
-            steps: BTreeMap::new(),
+            ..Module::default()
         }
     }
 
