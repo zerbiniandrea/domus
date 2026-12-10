@@ -560,6 +560,15 @@ impl Workspace {
         State::load(&self.target).context("cannot load the state")
     }
 
+    /// The paths given on the command line, as tracked paths.
+    fn tracked_args(&self, paths: &[PathBuf]) -> Result<Vec<crate::model::TrackedPath>> {
+        let cwd = std::env::current_dir().context("cannot get the current directory")?;
+        paths
+            .iter()
+            .map(|p| fetch::tracked_from_arg(&self.config, &self.target, p, &cwd))
+            .collect()
+    }
+
     fn plan(&self, state: &State, force: bool) -> Result<plan::Plan> {
         plan::build(&PlanInput {
             config: &self.config,
@@ -663,11 +672,7 @@ fn cmd_status(ws: &Workspace, opts: RenderOptions) -> Result<Outcome> {
 fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool, color: bool) -> Result<Outcome> {
     let mut stdout = io::stdout().lock();
     let r = &mut Report::new(&mut stdout, color);
-    let cwd = std::env::current_dir().context("cannot get the current directory")?;
-    let tracked = paths
-        .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
-        .collect::<Result<Vec<_>>>()?;
+    let tracked = ws.tracked_args(paths)?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
     let fetched = fetch::fetch(
@@ -697,11 +702,7 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool, color: bool) -> Res
 fn cmd_merge(ws: &Workspace, paths: &[PathBuf], color: bool) -> Result<Outcome> {
     let mut stdout = io::stdout().lock();
     let r = &mut Report::new(&mut stdout, color);
-    let cwd = std::env::current_dir().context("cannot get the current directory")?;
-    let tracked = paths
-        .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
-        .collect::<Result<Vec<_>>>()?;
+    let tracked = ws.tracked_args(paths)?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
     let diffprog = std::env::var("DIFFPROG").ok();
@@ -728,11 +729,7 @@ fn cmd_merge(ws: &Workspace, paths: &[PathBuf], color: bool) -> Result<Outcome> 
 fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool, color: bool) -> Result<Outcome> {
     let mut stdout = io::stdout().lock();
     let r = &mut Report::new(&mut stdout, color);
-    let cwd = std::env::current_dir().context("cannot get the current directory")?;
-    let tracked = paths
-        .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
-        .collect::<Result<Vec<_>>>()?;
+    let tracked = ws.tracked_args(paths)?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
     let forgotten = forget::forget(
@@ -762,11 +759,7 @@ fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool, color: bool) -> R
 fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool, color: bool) -> Result<Outcome> {
     let mut stdout = io::stdout().lock();
     let r = &mut Report::new(&mut stdout, color);
-    let cwd = std::env::current_dir().context("cannot get the current directory")?;
-    let tracked = paths
-        .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
-        .collect::<Result<Vec<_>>>()?;
+    let tracked = ws.tracked_args(paths)?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
     let adopted = adopt::adopt(
