@@ -64,7 +64,7 @@ pub fn why(
     }
 
     if looks_like_path(arg) {
-        let tracked = tracked_from_arg(target, Path::new(arg), cwd)?;
+        let tracked = tracked_from_arg(config, target, Path::new(arg), cwd)?;
         let mut section = Out::new(opts);
         if path_section(&mut section, config, &tracked) {
             separate(&mut o, found);
@@ -233,6 +233,13 @@ fn module_section(o: &mut Out, config: &Config, module: &Module) {
         o,
         "generated",
         &layered(module, |i| &i.generated, ToString::to_string),
+    );
+    field(
+        o,
+        "tokens",
+        &join(&module.tokens, |(name, source)| {
+            format!("{{{name}}} from {source}")
+        }),
     );
     field(
         o,

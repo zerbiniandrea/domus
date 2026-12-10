@@ -163,6 +163,51 @@ impl fmt::Display for TrackedPath {
     }
 }
 
+/// The name of the token that the path component `part` is, if it is one: `{profile}` is
+/// the token `profile`. A token is always a whole component.
+pub fn token_name(part: &str) -> Option<&str> {
+    part.strip_prefix('{')?.strip_suffix('}')
+}
+
+/// Where the value of a token comes from: `[tokens]` in module.toml.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenSource {
+    /// `command = "…"`: bash runs it in the module folder, and what it prints is the value.
+    Command(String),
+    /// `glob = "~/…/*.default-release"`: the value is the name of the one path that matches.
+    Glob(TrackedPath),
+}
+
+impl fmt::Display for TokenSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Command(command) => write!(f, "command `{command}`"),
+            Self::Glob(glob) => write!(f, "glob {glob}"),
+        }
+    }
+}
+
+/// The value of each token of the enabled modules, by name, or why it has none. Built by
+/// [`crate::tokens::resolve`]; a token missing here has no enabled module defining it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tokens(BTreeMap<String, Result<String, String>>);
+
+impl Tokens {
+    /// Records the value of `name`, or why it has none.
+    pub fn insert(&mut self, name: impl Into<String>, value: Result<String, String>) {
+        self.0.insert(name.into(), value);
+    }
+
+    /// The value of `name`, or why it has none.
+    pub fn value(&self, name: &str) -> Result<&str, String> {
+        match self.0.get(name) {
+            Some(Ok(value)) => Ok(value),
+            Some(Err(reason)) => Err(reason.clone()),
+            None => Err("no enabled module defines it".to_owned()),
+        }
+    }
+}
+
 /// The phases that run steps, in order. Packages, files and units have phases of their own
 /// between them (see docs/src/commands.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -404,6 +449,8 @@ pub struct Module {
     pub unit_files: Vec<UnitFile>,
     /// Only `Prepare`, `System` and `Session` are valid keys.
     pub steps: BTreeMap<StepPhase, Step>,
+    /// `[tokens]` in module.toml, by name: the same on every platform.
+    pub tokens: BTreeMap<String, TokenSource>,
 }
 
 /// The machine profile (`domus.toml`).
@@ -516,6 +563,7 @@ impl Config {
 
 /// Where domus operates: `/` normally, a temp dir in tests, `/mnt` from an install ISO.
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct Target {
     /// The root all live paths are resolved under.
     pub root: PathBuf,
@@ -524,6 +572,8 @@ pub struct Target {
     /// The command that runs a command as root on the live system: `sudo` in domus.toml,
     /// else [`Target::DEFAULT_SUDO`].
     pub sudo: String,
+    /// The values of the tokens that tracked paths use, for their live location.
+    pub tokens: Tokens,
 }
 
 impl Target {

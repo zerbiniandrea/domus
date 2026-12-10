@@ -17,6 +17,32 @@ A `track` entry is a file or a directory, and it starts with `~/` or `/`. The re
 
 A tracked directory stands for every regular file under it, on the repository side and on the live side. The files under a `generated` entry are left out: use `generated` for files that a program writes. A symlink at or under a tracked path is reported and skipped until [`domus adopt`](stow.md) replaces it.
 
+## Tokens
+
+A token is a part of a tracked path that is different on each machine. An example is the folder of a Firefox profile, which has a random name. Write the token as `{name}` in place of one folder or file name, and tell domus where its value comes from in `[tokens]`:
+
+```toml
+[tokens]
+profile = { command = "./profile.sh" }
+# or: profile = { glob = "~/.mozilla/firefox/*.default-release" }
+
+[files]
+track = ["~/.mozilla/firefox/{profile}/chrome"]
+```
+
+A token gets its value in one of two ways:
+
+- `command`: bash runs the command in the module folder, with the same variables as a [step](steps.md). The command prints the value on one line.
+- `glob`: the value is the name of the one entry that matches. `*` matches any text and `?` matches one character, in the last part of the path only.
+
+Each time domus starts, it finds the values of the tokens of the modules that run on this platform and machine. Disabled modules are included, so that their records in the state keep their place. A token command must only read. domus stops it after 10 seconds. The value must be one folder or file name, without `/`.
+
+If a command fails, prints nothing or runs too long, or a glob matches nothing, the token has no value. domus then skips the paths that use it and says why. If a glob matches more than one entry, domus stops with an error that names them.
+
+The repository copy keeps the token: `~/.mozilla/firefox/{profile}/chrome` is in `files/home/.mozilla/firefox/{profile}/chrome`. The state also keeps the token. If the value changes, domus compares the file at the new place with the base of the old one. Commands that take a path, such as `fetch`, `adopt` and `why`, accept the live path with the value or the path with the token.
+
+A token name can be in one module only. Two modules cannot track the same file, also when only one of them writes the path with a token. `domus why <module>` lists the tokens of a module.
+
 ## Sync
 
 domus compares three hashes for each file: R for the repository copy, L for the live file and B for the base, the hash at the last sync. A hash covers the content and the mode bits.
@@ -42,7 +68,7 @@ A write goes to a temporary file in the target folder and then replaces the targ
 
 ## State
 
-The state is in `~/.local/state/domus/state.json`. It holds the base hash of each tracked file. A missing state file is an empty state. A record stays when its module is disabled or deleted, so a module that you enable again finds its bases. See [Leftovers](#leftovers).
+The state is in `~/.local/state/domus/state.json`. It holds the base hash of each tracked file. A missing state file is an empty state. A record stays when its module is disabled or deleted, so a module that you enable again finds its bases. See [Leftovers](#leftovers). If a token of a record has no value, for example because its module was deleted, domus cannot find the file. It lists the record as a leftover until you forget it.
 
 ## Leftovers
 

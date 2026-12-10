@@ -3,8 +3,11 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::error::BackendError;
 
@@ -22,6 +25,8 @@ pub struct Cmd {
     pub env: Vec<(OsString, OsString)>,
     /// Working directory; `None` inherits domus's.
     pub cwd: Option<PathBuf>,
+    /// For [`CommandRunner::output`]: how long the program may run before it is killed.
+    pub timeout: Option<Duration>,
 }
 
 impl Cmd {
@@ -62,6 +67,13 @@ impl Cmd {
     #[must_use]
     pub fn current_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.cwd = Some(dir.into());
+        self
+    }
+
+    /// Kills the child if [`CommandRunner::output`] still waits for it after `limit`.
+    #[must_use]
+    pub fn timeout(mut self, limit: Duration) -> Self {
+        self.timeout = Some(limit);
         self
     }
 
@@ -179,13 +191,30 @@ pub struct ProcessRunner;
 impl CommandRunner for ProcessRunner {
     fn output(&self, cmd: &Cmd) -> Result<CmdOutput, BackendError> {
         tracing::debug!(command = %cmd, "running");
-        let output = cmd
-            .to_std()
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|source| BackendError::Spawn {
+        let spawn_err = |source| BackendError::Spawn {
+            command: cmd.to_string(),
+            source,
+        };
+        let mut command = cmd.to_std();
+        command.stdin(Stdio::null());
+        let Some(limit) = cmd.timeout else {
+            let output = command.output().map_err(spawn_err)?;
+            return Ok(CmdOutput {
+                status: output.status.into(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            });
+        };
+        let child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(spawn_err)?;
+        let output = wait_with_timeout(child, limit)
+            .map_err(spawn_err)?
+            .ok_or_else(|| BackendError::TimedOut {
                 command: cmd.to_string(),
-                source,
+                after: limit,
             })?;
         Ok(CmdOutput {
             status: output.status.into(),
@@ -218,6 +247,47 @@ impl CommandRunner for ProcessRunner {
         tracing::debug!(program, found, "looked up in PATH");
         found
     }
+}
+
+/// Waits for `child` to exit, reading its output; `None` when it ran longer than `limit`
+/// and was killed.
+fn wait_with_timeout(
+    mut child: Child,
+    limit: Duration,
+) -> io::Result<Option<std::process::Output>> {
+    // Read both pipes on their own threads: a child that fills a pipe would otherwise wait
+    // for us while we wait for it.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= limit {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    Ok(Some(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    }))
+}
+
+/// Reads `pipe` to its end on a thread of its own.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = pipe {
+            // A read error only shortens the output, which the exit status still explains.
+            pipe.read_to_end(&mut buf).ok();
+        }
+        buf
+    })
 }
 
 /// A regular file (following symlinks) with an execute bit set.
@@ -283,6 +353,24 @@ mod tests {
         assert_eq!(out.stdout, "val");
         assert_eq!(out.stderr, "e");
         assert_eq!(out.status.code, Some(4));
+    }
+
+    #[test]
+    fn process_runner_kills_a_command_past_its_timeout() {
+        let cmd = Cmd::new("sh")
+            .args(["-c", "printf hi; exec sleep 5"])
+            .timeout(Duration::from_millis(100));
+        let err = ProcessRunner.output(&cmd).unwrap_err();
+        assert!(matches!(err, BackendError::TimedOut { .. }), "{err:?}");
+        let out = ProcessRunner
+            .output(
+                &Cmd::new("sh")
+                    .args(["-c", "printf hi"])
+                    .timeout(Duration::from_secs(5)),
+            )
+            .unwrap();
+        assert_eq!(out.stdout, "hi");
+        assert!(out.status.success());
     }
 
     #[test]

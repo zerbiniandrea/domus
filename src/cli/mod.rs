@@ -384,6 +384,7 @@ fn target(cli: &Cli, home: &Path) -> Result<Target> {
         root,
         home: home.to_path_buf(),
         sudo: Target::DEFAULT_SUDO.to_owned(),
+        tokens: crate::model::Tokens::default(),
     })
 }
 
@@ -532,6 +533,8 @@ impl Workspace {
         if let Some(sudo) = &config.profile.sudo {
             target.sudo.clone_from(sudo);
         }
+        target.tokens = crate::tokens::resolve(&config, &target, &ProcessRunner)
+            .context("cannot find the values of the tokens")?;
         Ok(Self {
             config,
             order,
@@ -663,7 +666,7 @@ fn cmd_fetch(ws: &Workspace, paths: &[PathBuf], force: bool, color: bool) -> Res
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
         .collect::<Result<Vec<_>>>()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
@@ -697,7 +700,7 @@ fn cmd_merge(ws: &Workspace, paths: &[PathBuf], color: bool) -> Result<Outcome> 
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
         .collect::<Result<Vec<_>>>()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
@@ -728,7 +731,7 @@ fn cmd_forget(ws: &Workspace, paths: &[PathBuf], delete: bool, color: bool) -> R
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
         .collect::<Result<Vec<_>>>()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;
@@ -762,7 +765,7 @@ fn cmd_adopt(ws: &Workspace, paths: &[PathBuf], dry_run: bool, color: bool) -> R
     let cwd = std::env::current_dir().context("cannot get the current directory")?;
     let tracked = paths
         .iter()
-        .map(|p| fetch::tracked_from_arg(&ws.target, p, &cwd))
+        .map(|p| fetch::tracked_from_arg(&ws.config, &ws.target, p, &cwd))
         .collect::<Result<Vec<_>>>()?;
     let modules = enabled_modules(&ws.config, &ws.order)?;
     let mut state = ws.state()?;

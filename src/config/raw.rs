@@ -1,5 +1,6 @@
 //! Raw serde mirrors of `domus.toml` and `module.toml`, before validation.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -46,6 +47,16 @@ pub(super) struct RawModule {
     pub(super) units: RawUnits,
     #[serde(default)]
     pub(super) steps: RawSteps,
+    #[serde(default)]
+    pub(super) tokens: BTreeMap<String, RawToken>,
+}
+
+/// `[tokens]`: `name = { command = "…" }` or `name = { glob = "…" }`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RawToken {
+    pub(super) command: Option<String>,
+    pub(super) glob: Option<String>,
 }
 
 /// `[platform]`: one optional block per platform. A struct rather than a map, so that an

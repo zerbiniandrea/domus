@@ -55,7 +55,7 @@ pub enum StepOutcome {
 
 /// `bash -euo pipefail`, to be given a command or a script, in the folder of `module`, with
 /// `DOMUS_ROOT`, `DOMUS_MODULE`, `DOMUS_MODULE_DIR`, `DOMUS_CONFIG` and `DOMUS_PLATFORM`
-/// set: how steps run.
+/// set: how steps and token commands run.
 pub fn module_shell(
     module: &Module,
     target: &Target,
@@ -131,6 +131,7 @@ mod tests {
             root: PathBuf::from("/"),
             home: PathBuf::from("/home/u"),
             sudo: "sudo".into(),
+            ..Target::default()
         }
     }
 

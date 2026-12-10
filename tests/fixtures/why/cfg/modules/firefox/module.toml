@@ -1,0 +1,7 @@
+description = "Browser"
+
+[tokens]
+profile = { glob = "~/.mozilla/*.default" }
+
+[files]
+track = ["~/.mozilla/{profile}/user.js"]

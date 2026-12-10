@@ -430,6 +430,7 @@ mod tests {
             root: "/".into(),
             home: "/home/test".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         assert!(escalation_for(&live, Path::new("/etc/x"), &fake).is_some());
         assert!(escalation_for(&live, Path::new("/home/test/.config/x"), &fake).is_none());

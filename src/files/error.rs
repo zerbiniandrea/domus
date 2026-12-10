@@ -45,6 +45,16 @@ pub enum FilesError {
         /// The module that claimed it again.
         second: ModuleName,
     },
+    /// A tracked path uses a token that has no value, so its live location is unknown.
+    #[error("{path}: `{{{token}}}` has no value: {reason}")]
+    Unresolved {
+        /// The tracked path, as written in the module.
+        path: TrackedPath,
+        /// The token without a value.
+        token: String,
+        /// Why it has none.
+        reason: String,
+    },
     /// The state file has a version this build does not understand.
     #[error("state file {}: unsupported version {found} (expected {expected})", path.display())]
     StateVersion {

@@ -545,6 +545,7 @@ mod tests {
             root: PathBuf::from("/"),
             home: PathBuf::from("/home/me"),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         assert_eq!(tilde(&t, Path::new("/home/me")), "~");
         assert_eq!(tilde(&t, Path::new("/home/me/domus")), "~/domus");
@@ -604,6 +605,7 @@ mod tests {
             root: tmp.join("root"),
             home: PathBuf::from("/home/me"),
             sudo: "sudo".into(),
+            ..Target::default()
         }
     }
 

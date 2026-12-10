@@ -15,5 +15,6 @@ mod machine;
 mod model;
 mod plan;
 mod platform;
+mod tokens;
 
 pub use cli::main;

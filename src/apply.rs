@@ -709,6 +709,7 @@ mod tests {
             root: "/".into(),
             home: w.target().home,
             sudo: "sudo".into(),
+            ..Target::default()
         };
         let mut state = State::default();
         let plan = build(&PlanInput {
@@ -1016,6 +1017,7 @@ mod tests {
             root: "/".into(),
             home: w.target().home,
             sudo: "sudo".into(),
+            ..Target::default()
         };
         let runner = FakeRunner::new()
             .with(

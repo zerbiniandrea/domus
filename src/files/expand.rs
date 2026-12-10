@@ -72,6 +72,17 @@ pub enum ExpandWarning {
         /// The tracked path.
         tracked: TrackedPath,
     },
+    /// A `track` entry with a token that has no value: where it lives is unknown.
+    Unresolved {
+        /// The module tracking it.
+        module: ModuleName,
+        /// The tracked path, with its tokens.
+        tracked: TrackedPath,
+        /// The token without a value.
+        token: String,
+        /// Why it has none.
+        reason: String,
+    },
     /// A `track` entry that exists on neither side.
     Missing {
         /// The module tracking it.
@@ -110,6 +121,15 @@ impl fmt::Display for ExpandWarning {
                 f,
                 "{module}: {tracked} is a file on one side and a directory on the other, skipped"
             ),
+            Self::Unresolved {
+                module,
+                tracked,
+                token,
+                reason,
+            } => write!(
+                f,
+                "{module}: {tracked} skipped: `{{{token}}}` has no value ({reason})"
+            ),
             Self::Missing { module, tracked } => {
                 write!(f, "{module}: {tracked} exists neither in the repo nor live")
             }
@@ -134,11 +154,12 @@ pub fn expand_enabled<'a>(
     privileged: &dyn Privileged,
 ) -> Result<Expansion> {
     let mut all = Expansion::default();
-    let mut owners: HashMap<TrackedPath, ModuleName> = HashMap::new();
+    // By live path: with tokens, two different tracked paths can be the same file.
+    let mut owners: HashMap<PathBuf, ModuleName> = HashMap::new();
     for module in modules {
         let Expansion { entries, warnings } = expand_module(module, target, privileged)?;
         for entry in &entries {
-            if let Some(first) = owners.insert(entry.tracked.clone(), entry.module.clone()) {
+            if let Some(first) = owners.insert(entry.live.clone(), entry.module.clone()) {
                 return Err(FilesError::DuplicateOwner {
                     path: entry.tracked.clone(),
                     first,
@@ -168,6 +189,11 @@ pub fn expand_module(
         module,
         target,
         privileged,
+        generated: module
+            .generated
+            .iter()
+            .map(|g| g.resolve_or_keep(&target.tokens))
+            .collect(),
         entries: BTreeMap::new(),
         warnings: Vec::new(),
     };
@@ -187,13 +213,17 @@ struct Ctx<'a> {
     module: &'a Module,
     target: &'a Target,
     privileged: &'a dyn Privileged,
+    /// The module's `generated` entries with their tokens' values, as a token can stand
+    /// for a folder that a `track` entry names directly.
+    generated: Vec<TrackedPath>,
     entries: BTreeMap<TrackedPath, FileEntry>,
     warnings: Vec<ExpandWarning>,
 }
 
 impl Ctx<'_> {
     fn is_generated(&self, tracked: &TrackedPath) -> bool {
-        self.module.generated.iter().any(|g| tracked.is_within(g))
+        let tracked = tracked.resolve_or_keep(&self.target.tokens);
+        self.generated.iter().any(|g| tracked.is_within(g))
     }
 
     fn expand_tracked(&mut self, tracked: &TrackedPath) -> Result<()> {
@@ -201,7 +231,22 @@ impl Ctx<'_> {
             return Ok(());
         }
         let repo = repo_path(&self.module.dir, tracked)?;
-        let live = live_path(self.target, tracked)?;
+        let live = match live_path(self.target, tracked) {
+            Err(FilesError::Unresolved {
+                path,
+                token,
+                reason,
+            }) => {
+                self.warnings.push(ExpandWarning::Unresolved {
+                    module: self.module.name.clone(),
+                    tracked: path,
+                    token,
+                    reason,
+                });
+                return Ok(());
+            }
+            live => live?,
+        };
         let esc = escalation_for(self.target, &live, self.privileged);
         let repo_kind = kind_of(&repo, None)?;
         let live_kind = kind_of(&live, esc)?;
@@ -226,12 +271,12 @@ impl Ctx<'_> {
         }
 
         // Generated paths below this directory, relative to it, to prune the walk.
+        let dir = tracked.resolve_or_keep(&self.target.tokens);
         let pruned: Vec<PathBuf> = self
-            .module
             .generated
             .iter()
-            .filter(|g| g.is_within(tracked))
-            .filter_map(|g| g.rel().strip_prefix(tracked.rel()).ok())
+            .filter(|g| g.is_within(&dir))
+            .filter_map(|g| g.rel().strip_prefix(dir.rel()).ok())
             .map(Path::to_path_buf)
             .collect();
         let mut both: BTreeMap<PathBuf, (Option<EntryKind>, Option<EntryKind>)> = BTreeMap::new();
@@ -450,6 +495,81 @@ mod tests {
         assert_eq!(b.repo, m.dir.join("files/root/etc/b"));
         assert_eq!(b.live, tmp.path().join("etc/b"));
         assert_eq!(b.module, m.name);
+    }
+
+    #[test]
+    fn tokens_resolve_live_and_stay_in_the_repo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut t = target(tmp.path());
+        t.tokens.insert("profile", Ok("abc.default".into()));
+        t.tokens
+            .insert("gone", Err("`./x.sh` printed nothing".into()));
+        let m = module(
+            "m",
+            tmp.path(),
+            &["~/ff/{profile}/chrome", "~/ff/{gone}/user.js"],
+            &[],
+        );
+        put(
+            &m.dir.join("files/home/ff/{profile}/chrome/a.css"),
+            "a",
+            0o644,
+        );
+        put(
+            &tmp.path().join("home/test/ff/abc.default/chrome/b.css"),
+            "b",
+            0o644,
+        );
+
+        let e = expand_module(&m, &t, &FakePrivileged::default()).unwrap();
+        assert_eq!(
+            tracked(&e),
+            ["~/ff/{profile}/chrome/a.css", "~/ff/{profile}/chrome/b.css"]
+        );
+        assert_eq!(
+            e.entries[1].live,
+            tmp.path().join("home/test/ff/abc.default/chrome/b.css")
+        );
+        assert_eq!(
+            e.entries[1].repo,
+            m.dir.join("files/home/ff/{profile}/chrome/b.css")
+        );
+        assert_eq!(
+            e.warnings,
+            [ExpandWarning::Unresolved {
+                module: m.name.clone(),
+                tracked: TrackedPath::Home("ff/{gone}/user.js".into()),
+                token: "gone".into(),
+                reason: "`./x.sh` printed nothing".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn generated_tokens_match_the_folders_they_stand_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut t = target(tmp.path());
+        t.tokens.insert("p", Ok("abc".into()));
+        let m = module("m", tmp.path(), &["~/ff"], &["~/ff/{p}/cache"]);
+        put(&tmp.path().join("home/test/ff/abc/cache/x"), "x", 0o644);
+        put(&tmp.path().join("home/test/ff/abc/user.js"), "u", 0o644);
+        let e = expand_module(&m, &t, &FakePrivileged::default()).unwrap();
+        assert_eq!(tracked(&e), ["~/ff/abc/user.js"]);
+    }
+
+    #[test]
+    fn one_live_file_under_two_tracked_paths_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut t = target(tmp.path());
+        t.tokens.insert("p", Ok("abc".into()));
+        let a = module("a", tmp.path(), &["~/ff/{p}/user.js"], &[]);
+        let b = module("b", tmp.path(), &["~/ff/abc/user.js"], &[]);
+        put(&tmp.path().join("home/test/ff/abc/user.js"), "u", 0o644);
+        let err = expand_enabled([&a, &b], &t, &FakePrivileged::default()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "~/ff/abc/user.js is tracked by both `a` and `b`"
+        );
     }
 
     #[test]

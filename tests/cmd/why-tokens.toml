@@ -1,0 +1,7 @@
+# `domus why firefox`: a module with a token.
+args = "--root ../root why firefox"
+status.code = 0
+env.inherit = false
+fs.cwd = "../fixtures/why/cfg"
+fs.base = "../fixtures/why"
+fs.sandbox = true

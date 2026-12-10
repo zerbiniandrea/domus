@@ -18,6 +18,9 @@ flatpak = ["app.zen_browser.zen"]
 track = ["~/.config/noctalia", "/etc/sysctl.d/99-sysrq.conf"]
 generated = ["~/.config/noctalia/cache.json"]
 
+[tokens]
+profile = { glob = "~/.mozilla/firefox/*.default-release" }
+
 [units]
 user = ["backup@wow.timer"]
 
@@ -38,6 +41,7 @@ packages.flatpak = ["dev.noctalia.Shell"]
 | `machines` | The machines the module runs on. | [Several machines](#several-machines) |
 | `[packages]` | Packages to install, one list for each source. | [Packages](packages.md) |
 | `[files]` | Files to track, and files to leave alone. | [Tracked files](files.md) |
+| `[tokens]` | Parts of tracked paths that differ between machines. | [Tokens](files.md#tokens) |
 | `[units]` | Units to enable. | [Units](units.md) |
 | `[steps]` | Commands to run at a phase. | [Steps](steps.md) |
 

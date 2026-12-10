@@ -1,0 +1,7 @@
+# `domus why` on a live path that a token stands in: it maps back to `{profile}`.
+args = "--root ../root why ~/.mozilla/abc.default/user.js"
+status.code = 0
+env.inherit = false
+fs.cwd = "../fixtures/why/cfg"
+fs.base = "../fixtures/why"
+fs.sandbox = true

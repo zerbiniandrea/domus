@@ -298,6 +298,7 @@ mod tests {
             root: "/".into(),
             home: "/home/test".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         let sys = Path::new("/nonexistent-domus-test/etc/x.conf");
         remove_live(sys, &live_system, &fake).unwrap();
@@ -318,6 +319,7 @@ mod tests {
             root: "/".into(),
             home: "/home/test".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         let tmp = tempfile::tempdir().unwrap();
         let tracked = TrackedPath::Root("nonexistent-domus-test/etc/x.conf".into());

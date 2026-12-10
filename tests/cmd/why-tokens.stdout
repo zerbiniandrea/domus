@@ -1,0 +1,5 @@
+module firefox: Browser
+  folder       modules/firefox
+  status       enabled
+  tracks       ~/.mozilla/{profile}/user.js
+  tokens       {profile} from glob ~/.mozilla/*.default

@@ -180,6 +180,19 @@ pub enum ConfigError {
         /// The required module's `machines`.
         machines: Vec<String>,
     },
+    /// Two modules define a token of the same name; tracked paths name a token without
+    /// their module, so a name means one token.
+    #[error(
+        "{} and {} both define `tokens.{name}`: rename one of them",
+        first.display(),
+        second.display()
+    )]
+    TokenTwice {
+        name: String,
+        /// The `module.toml` of each module.
+        first: PathBuf,
+        second: PathBuf,
+    },
     /// A value parsed fine but is semantically invalid.
     #[error("{}: `{key}`: {message}", path.display())]
     Invalid {
@@ -274,6 +287,7 @@ pub fn load(dir: &Path, platform: Platform) -> Result<Config, ConfigError> {
     check_requires(&modules)?;
     check_aur_helper(&profile_path, &profile, &modules, platform)?;
     check_overlaps(&modules)?;
+    check_token_names(&modules)?;
 
     Ok(Config {
         dir,
@@ -282,6 +296,24 @@ pub fn load(dir: &Path, platform: Platform) -> Result<Config, ConfigError> {
         machine: None,
         modules,
     })
+}
+
+/// No two modules define a token of the same name, disabled modules included: enabling one
+/// must not change what a path means.
+fn check_token_names(modules: &BTreeMap<ModuleName, Module>) -> Result<(), ConfigError> {
+    let mut seen: BTreeMap<&str, &Module> = BTreeMap::new();
+    for module in modules.values() {
+        for name in module.tokens.keys() {
+            if let Some(first) = seen.insert(name, module) {
+                return Err(ConfigError::TokenTwice {
+                    name: name.clone(),
+                    first: first.dir.join(MODULE_FILE),
+                    second: module.dir.join(MODULE_FILE),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Read and deserialize a TOML file.

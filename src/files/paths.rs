@@ -1,7 +1,9 @@
 //! Path mapping between a [`TrackedPath`], its copy in the repo and its live location.
 //!
 //! - repo: `<module.dir>/files/home/<rel>` or `<module.dir>/files/root/<rel>`
-//! - live: `<root><home>/<rel>` or `<root>/<rel>`
+//! - live: `<root><home>/<rel>` or `<root>/<rel>`, each `{token}` part replaced by its value
+//!
+//! The repo copy keeps the `{token}` parts, so it is the same on every machine.
 //!
 //! Every relative part is checked to be a clean, downward-only path, so a mapped path can
 //! never lexically escape its base directory.
@@ -9,7 +11,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::{FilesError, Result};
-use crate::model::{Module, Target, TrackedPath};
+use crate::model::{Module, Target, Tokens, TrackedPath, token_name};
 
 const FILES_DIR: &str = "files";
 const HOME_DIR: &str = "home";
@@ -45,6 +47,97 @@ impl TrackedPath {
     pub fn validate(&self) -> Result<()> {
         check_rel(self.rel(), || self.to_string())
     }
+
+    /// The same kind of path with `rel` in place of its own.
+    #[must_use]
+    pub fn with_rel(&self, rel: PathBuf) -> Self {
+        match self {
+            Self::Home(_) => Self::Home(rel),
+            Self::Root(_) => Self::Root(rel),
+        }
+    }
+
+    /// The real folder that [`TrackedPath::rel`] is relative to: the home in the root, or
+    /// the root.
+    pub fn base(&self, target: &Target) -> Result<PathBuf> {
+        match self {
+            Self::Home(_) => home_in_root(target),
+            Self::Root(_) => Ok(target.root.clone()),
+        }
+    }
+
+    /// Each part of the path, with the name of the token it is, if it is one.
+    pub fn parts(&self) -> impl Iterator<Item = (Component<'_>, Option<String>)> {
+        self.rel().components().map(|c| {
+            let token = token_name(&c.as_os_str().to_string_lossy()).map(str::to_owned);
+            (c, token)
+        })
+    }
+
+    /// Whether some part of the path is a `{token}`.
+    pub fn has_tokens(&self) -> bool {
+        self.parts().any(|(_, token)| token.is_some())
+    }
+
+    /// [`TrackedPath::resolve`], or the path as written when a token has no value: for
+    /// comparing paths, where a path with a token without value matches nothing real.
+    #[must_use]
+    pub fn resolve_or_keep(&self, tokens: &Tokens) -> Self {
+        self.resolve(tokens).unwrap_or_else(|_| self.clone())
+    }
+
+    /// The same path with each `{token}` part replaced by the token's value. Fails with
+    /// [`FilesError::Unresolved`] on the first token without one.
+    pub fn resolve(&self, tokens: &Tokens) -> Result<Self> {
+        let mut rel = PathBuf::new();
+        for (part, token) in self.parts() {
+            let Some(name) = token else {
+                rel.push(part);
+                continue;
+            };
+            let value = tokens
+                .value(&name)
+                .map_err(|reason| FilesError::Unresolved {
+                    path: self.clone(),
+                    token: name.clone(),
+                    reason,
+                })?;
+            rel.push(value);
+        }
+        Ok(self.with_rel(rel))
+    }
+}
+
+/// `path`, a path given on the command line, as the modules write it: where it runs through
+/// the live location of one of `entries` (`track` or `generated` entries), the parts that
+/// tokens stand for become `{token}` again. Other paths come back unchanged.
+pub fn with_tokens<'a>(
+    tokens: &Tokens,
+    entries: impl IntoIterator<Item = &'a TrackedPath>,
+    path: TrackedPath,
+) -> TrackedPath {
+    for entry in entries.into_iter().filter(|e| e.has_tokens()) {
+        let Ok(resolved) = entry.resolve(tokens) else {
+            continue;
+        };
+        if std::mem::discriminant(&resolved) != std::mem::discriminant(&path) {
+            continue;
+        }
+        let written: Vec<Component<'_>> = entry.rel().components().collect();
+        let resolved: Vec<Component<'_>> = resolved.rel().components().collect();
+        let given: Vec<Component<'_>> = path.rel().components().collect();
+        let shared = resolved.len().min(given.len());
+        if resolved.get(..shared) != given.get(..shared) {
+            continue;
+        }
+        let rel: PathBuf = written
+            .iter()
+            .take(shared)
+            .chain(given.iter().skip(shared))
+            .collect();
+        return path.with_rel(rel);
+    }
+    path
 }
 
 fn check_rel(rel: &Path, shown: impl Fn() -> String) -> Result<()> {
@@ -104,13 +197,14 @@ pub fn home_in_root(target: &Target) -> Result<PathBuf> {
     Ok(target.root.join(rel))
 }
 
-/// Where a tracked path lives on the target system.
+/// Where a tracked path lives on the target system, its tokens replaced by their values
+/// ([`FilesError::Unresolved`] when one has none).
 pub fn live_path(target: &Target, tracked: &TrackedPath) -> Result<PathBuf> {
     tracked.validate()?;
-    Ok(match tracked {
-        TrackedPath::Home(rel) => home_in_root(target)?.join(rel),
-        TrackedPath::Root(rel) => target.root.join(rel),
-    })
+    let resolved = tracked.resolve(&target.tokens)?;
+    // Values are checked when they are found; this keeps a bad one from leaving the root.
+    resolved.validate()?;
+    Ok(resolved.base(target)?.join(resolved.rel()))
 }
 
 /// Inverse of [`live_path`]: classify a live path as `~/…` (under the home) or `/…`.
@@ -146,6 +240,49 @@ mod tests {
     }
 
     #[test]
+    fn tokens_in_live_paths() {
+        let mut t = target(Path::new("/r"));
+        t.tokens.insert("p", Ok("abc".into()));
+        t.tokens.insert("none", Err("no profile".into()));
+        let tracked = home("ff/{p}/user.js");
+        assert_eq!(
+            live_path(&t, &tracked).unwrap(),
+            Path::new("/r/home/test/ff/abc/user.js")
+        );
+        assert_eq!(
+            repo_path(Path::new("/m"), &tracked).unwrap(),
+            Path::new("/m/files/home/ff/{p}/user.js")
+        );
+        let err = live_path(&t, &home("ff/{none}/x")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "~/ff/{none}/x: `{none}` has no value: no profile"
+        );
+        let err = live_path(&t, &home("ff/{other}/x")).unwrap_err();
+        assert!(
+            err.to_string().contains("no enabled module defines it"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn concrete_paths_get_their_tokens_back() {
+        let mut t = target(Path::new("/r"));
+        t.tokens.insert("p", Ok("abc".into()));
+        let entries = [home("ff/{p}/chrome"), home("other")];
+        let map = |p: TrackedPath| with_tokens(&t.tokens, &entries, p);
+        assert_eq!(
+            map(home("ff/abc/chrome/a.css")),
+            home("ff/{p}/chrome/a.css")
+        );
+        assert_eq!(map(home("ff/abc")), home("ff/{p}"));
+        assert_eq!(map(home("ff")), home("ff"));
+        assert_eq!(map(home("ff/xyz/chrome")), home("ff/xyz/chrome"));
+        assert_eq!(map(root("ff/abc/chrome")), root("ff/abc/chrome"));
+        assert_eq!(map(home("ff/{p}/chrome")), home("ff/{p}/chrome"));
+    }
+
+    #[test]
     fn maps_home_paths() {
         let t = target(Path::new("/r"));
         let tracked = home(".config/kitty/kitty.conf");
@@ -177,6 +314,7 @@ mod tests {
             root: "/".into(),
             home: "/home/test".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         assert_eq!(live_path(&t, &root("etc/x")).unwrap(), Path::new("/etc/x"));
         assert_eq!(
@@ -215,12 +353,14 @@ mod tests {
             root: "/r".into(),
             home: "/home/../../etc".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         assert!(live_path(&evil_home, &home("x")).is_err());
         let relative_home = Target {
             root: "/r".into(),
             home: "home/test".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         assert!(live_path(&relative_home, &home("x")).is_err());
 

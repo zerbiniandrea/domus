@@ -8,9 +8,9 @@ use anyhow::{Context as _, Result, bail};
 
 use super::commit::Written;
 use crate::files::{
-    FileEntry, Inspection, Privileged, State, Status, tracked_from_live, write_repo,
+    FileEntry, Inspection, Privileged, State, Status, tracked_from_live, with_tokens, write_repo,
 };
-use crate::model::{Module, Target, TrackedPath};
+use crate::model::{Config, Module, Target, TrackedPath};
 use crate::plan::{Inspected, inspect_all};
 
 /// Maps a path given on the command line to a tracked path.
@@ -18,8 +18,14 @@ use crate::plan::{Inspected, inspect_all};
 /// Accepted forms: `~/…` (the user's home), absolute paths, and relative paths (resolved
 /// against `cwd`). Absolute paths are interpreted *inside* the target root, exactly like
 /// `track` entries: with `--root /mnt`, `/etc/x` means `/mnt/etc/x`, and a shell-expanded
-/// `~/x` (`/home/me/x`) maps to `~/x`.
-pub fn tracked_from_arg(target: &Target, arg: &Path, cwd: &Path) -> Result<TrackedPath> {
+/// `~/x` (`/home/me/x`) maps to `~/x`. A path through the live location of a `track` or
+/// `generated` entry with tokens gets the entry's `{token}` parts back.
+pub fn tracked_from_arg(
+    config: &Config,
+    target: &Target,
+    arg: &Path,
+    cwd: &Path,
+) -> Result<TrackedPath> {
     let shown = arg.display();
     let in_target = match arg.strip_prefix("~") {
         Ok(rest) => target.home.join(rest),
@@ -34,7 +40,13 @@ pub fn tracked_from_arg(target: &Target, arg: &Path, cwd: &Path) -> Result<Track
         bail!("invalid path `{shown}`: the root directory cannot be tracked");
     }
     let live = target.root.join(rel);
-    tracked_from_live(target, &live).with_context(|| format!("invalid path `{shown}`"))
+    let tracked =
+        tracked_from_live(target, &live).with_context(|| format!("invalid path `{shown}`"))?;
+    let entries = config
+        .modules
+        .values()
+        .flat_map(|m| m.track.iter().chain(&m.generated));
+    Ok(with_tokens(&target.tokens, entries, tracked))
 }
 
 /// Lexically removes `.` and resolves `..` (no symlink resolution).
@@ -222,6 +234,7 @@ mod tests {
             root: root.into(),
             home: "/home/me".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         }
     }
 
@@ -232,9 +245,10 @@ mod tests {
     #[test]
     fn path_forms() {
         let cwd = Path::new("/home/me/.config");
+        let config = World::new().config;
         for root in ["/", "/mnt"] {
             let target = t(root);
-            let map = |p: &str| tracked_from_arg(&target, Path::new(p), cwd).unwrap();
+            let map = |p: &str| tracked_from_arg(&config, &target, Path::new(p), cwd).unwrap();
             assert_eq!(map("~/.config/x"), home(".config/x"));
             assert_eq!(map("/home/me/.config/x"), home(".config/x"));
             assert_eq!(map("kitty/kitty.conf"), home(".config/kitty/kitty.conf"));
@@ -242,8 +256,27 @@ mod tests {
             assert_eq!(map("/etc/x"), TrackedPath::Root("etc/x".into()));
         }
         let target = t("/");
-        assert!(tracked_from_arg(&target, Path::new("/"), cwd).is_err());
-        assert!(tracked_from_arg(&target, Path::new("/../.."), cwd).is_err());
+        assert!(tracked_from_arg(&config, &target, Path::new("/"), cwd).is_err());
+        assert!(tracked_from_arg(&config, &target, Path::new("/../.."), cwd).is_err());
+    }
+
+    #[test]
+    fn paths_through_a_token() {
+        let mut w = World::new();
+        w.module("ff").track.push(home(".mozilla/{profile}/chrome"));
+        let mut target = t("/");
+        target.tokens.insert("profile", Ok("abc.default".into()));
+        let cwd = Path::new("/home/me");
+        let map = |p: &str| tracked_from_arg(&w.config, &target, Path::new(p), cwd).unwrap();
+        assert_eq!(
+            map("~/.mozilla/abc.default/chrome/userChrome.css"),
+            home(".mozilla/{profile}/chrome/userChrome.css")
+        );
+        assert_eq!(
+            map("~/.mozilla/{profile}/chrome"),
+            home(".mozilla/{profile}/chrome")
+        );
+        assert_eq!(map("~/.mozilla/other"), home(".mozilla/other"));
     }
 
     fn run(w: &World, paths: &[TrackedPath], force: bool) -> (Result<Vec<Written>>, String) {

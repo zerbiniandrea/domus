@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::expand::kind_of;
 use super::ops::{is_missing, read_file, write_atomic, write_privileged};
 use super::privileged::escalation_for;
-use super::{EntryKind, FileContent, FilesError, Privileged, Result, home_in_root};
+use super::{EntryKind, FileContent, FilesError, Privileged, Result};
 use crate::model::{Module, ModuleName, Target, TrackedPath};
 
 /// Symlinks followed while resolving one path before giving up (like the kernel's limit).
@@ -178,20 +178,25 @@ pub fn scan(
     if ctx.is_generated(at) {
         return Ok(());
     }
-    let base = match at {
-        TrackedPath::Home(_) => home_in_root(target)?,
-        TrackedPath::Root(_) => target.root.clone(),
+    // A token without a value: the plan already warns that the path is skipped.
+    let Ok(resolved) = at.resolve(&target.tokens) else {
+        return Ok(());
     };
+    let base = at.base(target)?;
     let track_len = track.rel().components().count();
     let total = at.rel().components().count();
+    // The tracked path keeps its tokens; the live one has their values.
     let mut rel = PathBuf::new();
-    for (i, c) in at.rel().components().enumerate() {
+    let mut live = base;
+    for (i, (c, value)) in at
+        .rel()
+        .components()
+        .zip(resolved.rel().components())
+        .enumerate()
+    {
         rel.push(c);
-        let tracked = match at {
-            TrackedPath::Home(_) => TrackedPath::Home(rel.clone()),
-            TrackedPath::Root(_) => TrackedPath::Root(rel.clone()),
-        };
-        let live = base.join(&rel);
+        live.push(value);
+        let tracked = at.with_rel(rel.clone());
         match kind_of(&live, escalation_for(target, &live, privileged))? {
             Some(EntryKind::Symlink) if i + 1 < track_len && is_private_alias(at, i, &live) => {}
             Some(EntryKind::Symlink) if i + 1 < track_len => {
@@ -234,7 +239,12 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn is_generated(&self, tracked: &TrackedPath) -> bool {
-        self.module.generated.iter().any(|g| tracked.is_within(g))
+        let tokens = &self.target.tokens;
+        let tracked = tracked.resolve_or_keep(tokens);
+        self.module
+            .generated
+            .iter()
+            .any(|g| tracked.is_within(&g.resolve_or_keep(tokens)))
     }
 
     fn esc(&self, path: &Path) -> Option<&dyn Privileged> {
@@ -812,6 +822,23 @@ mod tests {
     }
 
     #[test]
+    fn links_under_a_token_are_found_at_its_value() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut t = target(tmp.path());
+        t.tokens.insert("p", Ok("abc".into()));
+        let live = tmp.path().join("home/test");
+        put(&live.join("src/a"), "a", 0o644);
+        fs::create_dir_all(live.join("ff/abc/chrome")).unwrap();
+        symlink("../../../src/a", live.join("ff/abc/chrome/link")).unwrap();
+        symlink("../../../src/a", live.join("ff/abc/chrome/gen")).unwrap();
+        let m = module(tmp.path(), &["~/ff/{p}/chrome"], &["~/ff/abc/chrome/gen"]);
+        let scanned = scan_all(&m, &t);
+        assert_eq!(scanned.adoptions.len(), 1);
+        assert_eq!(scanned.adoptions[0].tracked, home("ff/{p}/chrome/link"));
+        assert_eq!(scanned.adoptions[0].link, live.join("ff/abc/chrome/link"));
+    }
+
+    #[test]
     fn ancestor_symlinks_are_reported_not_touched() {
         let tmp = tempfile::tempdir().unwrap();
         let t = target(tmp.path());
@@ -893,6 +920,7 @@ mod tests {
             root: "/".into(),
             home: "/nonexistent-domus-home".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         put(&tmp.path().join("stow/f"), "data\n", 0o600);
         put(&tmp.path().join("stow/d/g"), "g\n", 0o644);

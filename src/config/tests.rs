@@ -1571,3 +1571,89 @@ fn modules_of_different_machines_may_track_the_same_file() {
     .unwrap();
     assert!(load_err(&tmp).contains("a file can belong to one module only"));
 }
+
+#[test]
+fn tokens_are_parsed() {
+    let tmp = single(
+        "description = \"x\"\n[tokens]\nprofile = { command = \"./p.sh\" }\nbase = { glob = \"~/.mozilla/firefox/*.default-release\" }\n[files]\ntrack = [\"~/.mozilla/firefox/{profile}/user.js\"]\n[platform.macos]\nfiles.generated = [\"~/x/{base}\"]\n",
+    );
+    let config = load(tmp.path(), Platform::Arch).unwrap();
+    let m = &config.modules[&ModuleName("m".into())];
+    assert_eq!(
+        m.tokens["profile"],
+        crate::model::TokenSource::Command("./p.sh".into())
+    );
+    assert_eq!(
+        m.tokens["base"],
+        crate::model::TokenSource::Glob(TrackedPath::Home(
+            ".mozilla/firefox/*.default-release".into()
+        ))
+    );
+    assert_eq!(
+        m.track,
+        [TrackedPath::Home(
+            ".mozilla/firefox/{profile}/user.js".into()
+        )]
+    );
+}
+
+#[test]
+fn bad_tokens() {
+    for (toml, message) in [
+        (
+            "[tokens]\nProfile = { command = \"x\" }\n",
+            "`tokens.Profile`: \"Profile\" is not a token name",
+        ),
+        ("[tokens]\np = {}\n", "`tokens.p`: set `command` or `glob`"),
+        (
+            "[tokens]\np = { command = \"x\", glob = \"~/*\" }\n",
+            "`tokens.p`: set `command` or `glob`, not both",
+        ),
+        (
+            "[tokens]\np = { command = \" \" }\n",
+            "`tokens.p.command`: must not be empty",
+        ),
+        (
+            "[tokens]\np = { glob = \"~/a/*/b\" }\n",
+            "may have `*` and `?` in its last part only",
+        ),
+        ("[tokens]\np = { glob = \"~/a/b\" }\n", "has no `*` or `?`"),
+        (
+            "[tokens]\np = { glob = \"a/*\" }\n",
+            "must start with `~/` or `/`",
+        ),
+        ("[tokens]\np = { other = \"x\" }\n", "unknown field `other`"),
+        (
+            "[files]\ntrack = [\"~/a/{p}/b\"]\n",
+            "`files.track[0]`: ~/a/{p}/b: `{p}` is not defined: add it to [tokens]",
+        ),
+        (
+            "[tokens]\np = { command = \"x\" }\n[files]\ntrack = [\"~/a/x{p}/b\"]\n",
+            "`files.track[0]`: ~/a/x{p}/b: a token is a whole part of the path",
+        ),
+        (
+            "[platform.fedora]\nfiles.generated = [\"/etc/{q}\"]\n",
+            "`platform.fedora.files.generated[0]`: /etc/{q}: `{q}` is not defined",
+        ),
+    ] {
+        let tmp = single(&format!("description = \"x\"\n{toml}"));
+        let err = load_err(&tmp);
+        assert!(err.contains(message), "{toml}\n{err}");
+    }
+}
+
+#[test]
+fn a_token_name_belongs_to_one_module() {
+    let tmp = tree(&[
+        ("domus.toml", ""),
+        (
+            "modules/a/module.toml",
+            "description = \"x\"\n[tokens]\np = { command = \"x\" }\n",
+        ),
+        (
+            "modules/b/module.toml",
+            "description = \"x\"\ndisabled = true\n[tokens]\np = { command = \"y\" }\n",
+        ),
+    ]);
+    insta::assert_snapshot!(load_err(&tmp), @"[CONFIG]/modules/a/module.toml and [CONFIG]/modules/b/module.toml both define `tokens.p`: rename one of them");
+}

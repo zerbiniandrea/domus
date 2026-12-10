@@ -3,7 +3,7 @@
 
 use super::expand::kind_of;
 use super::privileged::escalation_for;
-use super::{Privileged, Result, State, live_path};
+use super::{FilesError, Privileged, Result, State, live_path};
 use crate::model::{Module, Target, TrackedPath};
 
 /// State records outside every enabled module's tracked paths, split by whether the live
@@ -30,7 +30,14 @@ pub fn find_leftovers(
         if claimed(modules, &tracked) {
             continue;
         }
-        let live = live_path(target, &tracked)?;
+        let live = match live_path(target, &tracked) {
+            // Where the file is cannot be known: keep the record and list it for the user.
+            Err(FilesError::Unresolved { .. }) => {
+                out.present.push(tracked);
+                continue;
+            }
+            live => live?,
+        };
         if kind_of(&live, escalation_for(target, &live, privileged))?.is_some() {
             out.present.push(tracked);
         } else {
@@ -108,6 +115,24 @@ mod tests {
                     home(".config/systemd/user/b.service"),
                 ],
                 gone: vec![home(".config/old/b")],
+            }
+        );
+    }
+
+    #[test]
+    fn records_with_a_token_follow_its_value() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut t = target(tmp.path());
+        t.tokens.insert("p", Ok("abc".into()));
+        put(&tmp.path().join("home/test/ff/abc/a"), "x", 0o644);
+        let st = state(&[home("ff/{p}/a"), home("ff/{p}/b"), home("ff/{q}/a")]);
+        let found = find_leftovers(&[], &t, &st, &FakePrivileged::default()).unwrap();
+        assert_eq!(
+            found,
+            Leftovers {
+                // `{q}` has no value: the record stays listed until the user forgets it.
+                present: vec![home("ff/{p}/a"), home("ff/{q}/a")],
+                gone: vec![home("ff/{p}/b")],
             }
         );
     }

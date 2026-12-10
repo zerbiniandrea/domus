@@ -15,7 +15,7 @@ mod units;
 pub use error::BackendError;
 pub use packages::{bootstrap_aur_helper, desired_packages, package_backend};
 pub use runner::{Cmd, CmdOutput, CommandRunner, ProcessRunner};
-pub use steps::{StepContext, StepOutcome, run_step};
+pub use steps::{StepContext, StepOutcome, module_shell, run_step};
 #[cfg(test)]
 pub use testutil::{FakeRunner, Reply};
 pub use units::{naming, unit_backend};

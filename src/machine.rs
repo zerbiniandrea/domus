@@ -75,6 +75,7 @@ mod tests {
             root: tmp.path().to_path_buf(),
             home: "/home/me".into(),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         let fake = FakeRunner::new();
         assert_eq!(detect(&target, &fake), None);

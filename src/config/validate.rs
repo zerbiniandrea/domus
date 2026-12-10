@@ -9,12 +9,13 @@ use walkdir::WalkDir;
 
 use super::ConfigError;
 use super::raw::{
-    RawBlock, RawFiles, RawModule, RawPackages, RawProfile, RawStep, RawSteps, RawUnits, StringOr,
+    RawBlock, RawFiles, RawModule, RawPackages, RawProfile, RawStep, RawSteps, RawToken, RawUnits,
+    StringOr,
 };
 use crate::backend::naming;
 use crate::model::{
     Declared, Items, Module, ModuleName, PackageSpec, Platform, Profile, Source, Step, StepCommand,
-    StepPhase, TrackedPath, UNITS_DIR, UnitFile, UnitScope, UnitSpec,
+    StepPhase, TokenSource, TrackedPath, UNITS_DIR, UnitFile, UnitScope, UnitSpec, token_name,
 };
 
 /// Builds `ConfigError::Invalid` for one file.
@@ -372,6 +373,7 @@ pub(super) fn module(
         files,
         units,
         steps,
+        tokens,
     } = raw;
 
     if description.trim().is_empty() {
@@ -384,6 +386,10 @@ pub(super) fn module(
         check_platforms_list(&ctx, list)?;
     }
     let machines = machines.map(|list| machines_list(&ctx, list)).transpose()?;
+    let tokens = tokens
+        .into_iter()
+        .map(|(name, raw)| Ok((name.clone(), token(&ctx, &name, raw)?)))
+        .collect::<Result<BTreeMap<_, _>, ConfigError>>()?;
 
     let top = RawBlock {
         requires,
@@ -405,6 +411,10 @@ pub(super) fn module(
     };
 
     check_where(&ctx, &declared, platforms.as_deref())?;
+    check_token_uses(&ctx, "", &declared.top, &tokens)?;
+    for (p, block) in &declared.blocks {
+        check_token_uses(&ctx, &block_prefix(*p), block, &tokens)?;
+    }
     check_unit_scopes(&ctx, "", &declared.top.units, &declared.unit_files)?;
     for (p, block) in &declared.blocks {
         check_unit_scopes(&ctx, &block_prefix(*p), &block.units, &declared.unit_files)?;
@@ -435,11 +445,112 @@ pub(super) fn module(
         units,
         unit_files: declared.unit_files_on(current),
         steps,
+        tokens,
         declared,
         description,
         name,
         dir,
     })
+}
+
+/// One entry of `[tokens]`: a name of lowercase letters, digits, `_` and `-` that starts with
+/// a letter, and exactly one of `command` and `glob`.
+fn token(ctx: &Ctx<'_>, name: &str, raw: RawToken) -> Result<TokenSource, ConfigError> {
+    let key = format!("tokens.{name}");
+    let mut chars = name.chars();
+    let valid = chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+    if !valid {
+        return Err(ctx.invalid(
+            key,
+            format!(
+                "{name:?} is not a token name: use lowercase letters, digits, `_` and `-`, \
+                 starting with a letter"
+            ),
+        ));
+    }
+    match (raw.command, raw.glob) {
+        (Some(command), None) if command.trim().is_empty() => {
+            Err(ctx.invalid(format!("{key}.command"), "must not be empty"))
+        }
+        (Some(command), None) => Ok(TokenSource::Command(command)),
+        (None, Some(glob)) => glob_path(&glob)
+            .map(TokenSource::Glob)
+            .map_err(|why| ctx.invalid(format!("{key}.glob"), why)),
+        (Some(_), Some(_)) => Err(ctx.invalid(key, "set `command` or `glob`, not both")),
+        (None, None) => Err(ctx.invalid(key, "set `command` or `glob`")),
+    }
+}
+
+/// A `glob` of `[tokens]`: a path like a `track` entry, with `*` and `?` in its last part
+/// only, and no tokens.
+fn glob_path(raw: &str) -> Result<TrackedPath, String> {
+    let path = tracked_path(raw)?;
+    let parts: Vec<String> = path
+        .rel()
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.iter().any(|p| p.contains(['{', '}'])) {
+        return Err(format!("glob {raw:?} must not use tokens"));
+    }
+    let Some((last, parents)) = parts.split_last() else {
+        return Err(format!("glob {raw:?} is empty"));
+    };
+    if parents.iter().any(|p| p.contains(['*', '?'])) {
+        return Err(format!(
+            "glob {raw:?} may have `*` and `?` in its last part only, e.g. \
+             \"~/.mozilla/firefox/*.default-release\""
+        ));
+    }
+    if !last.contains(['*', '?']) {
+        return Err(format!(
+            "glob {raw:?} has no `*` or `?`: put the name in the path instead of a token"
+        ));
+    }
+    Ok(path)
+}
+
+/// Every `{name}` in the `track` and `generated` entries of `items` (the layer with key
+/// prefix `prefix`) is a whole part of the path and a token of this module.
+fn check_token_uses(
+    ctx: &Ctx<'_>,
+    prefix: &str,
+    items: &Items,
+    tokens: &BTreeMap<String, TokenSource>,
+) -> Result<(), ConfigError> {
+    for (list, paths) in [("track", &items.track), ("generated", &items.generated)] {
+        for (i, path) in paths.iter().enumerate() {
+            check_token_use(path, tokens)
+                .map_err(|why| ctx.invalid(format!("{prefix}files.{list}[{i}]"), why))?;
+        }
+    }
+    Ok(())
+}
+
+/// Every part of `path` with a brace is a `{name}` of one of `tokens`.
+fn check_token_use(
+    path: &TrackedPath,
+    tokens: &BTreeMap<String, TokenSource>,
+) -> Result<(), String> {
+    for part in path.rel().components() {
+        let part = part.as_os_str().to_string_lossy();
+        if !part.contains(['{', '}']) {
+            continue;
+        }
+        let Some(name) = token_name(&part).filter(|n| !n.contains(['{', '}'])) else {
+            return Err(format!(
+                "{path}: a token is a whole part of the path between `/`, like \
+                 `~/.mozilla/firefox/{{profile}}/user.js`"
+            ));
+        };
+        if !tokens.contains_key(name) {
+            return Err(format!(
+                "{path}: `{{{name}}}` is not defined: add it to [tokens]"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `machines` must be non-empty, without repeats, and hold short hostnames: letters,

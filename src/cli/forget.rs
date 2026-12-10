@@ -72,7 +72,11 @@ fn unchanged_live(input: &ForgetInput, state: &State, r: &TrackedPath) -> Result
              without --delete"
         )
     };
-    let live = live_path(input.target, r)?;
+    let live = match live_path(input.target, r) {
+        // No value for a token: there is no file to find, so the record is only forgotten.
+        Err(crate::files::FilesError::Unresolved { .. }) => return Ok(false),
+        live => live?,
+    };
     let content = match read_live_path(&live, input.target, input.privileged) {
         Ok(content) => content,
         Err(crate::files::FilesError::NotRegularFile { .. }) => return Err(changed()),
@@ -132,6 +136,7 @@ mod tests {
                     root: root.to_path_buf(),
                     home: "/home/test".into(),
                     sudo: "sudo".into(),
+                    ..Target::default()
                 },
                 privileged: &NoPrivileged::default(),
                 paths,

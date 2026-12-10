@@ -22,6 +22,15 @@ pub enum BackendError {
         source: io::Error,
     },
 
+    /// The program did not finish in time and was killed.
+    #[error("`{command}` did not finish within {} seconds", after.as_secs())]
+    TimedOut {
+        /// The rendered command line.
+        command: String,
+        /// How long it was given.
+        after: std::time::Duration,
+    },
+
     /// The program ran but exited unsuccessfully.
     #[error("`{command}` failed ({status}){}", stderr_suffix(stderr))]
     CommandFailed {

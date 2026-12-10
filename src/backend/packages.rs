@@ -565,6 +565,7 @@ mod tests {
             root: PathBuf::from("/"),
             home: PathBuf::from("/home/u"),
             sudo: "sudo".into(),
+            ..Target::default()
         }
     }
 
@@ -573,6 +574,7 @@ mod tests {
             root: PathBuf::from("/mnt"),
             home: PathBuf::from("/home/u"),
             sudo: "sudo".into(),
+            ..Target::default()
         }
     }
 

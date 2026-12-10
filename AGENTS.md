@@ -23,6 +23,7 @@ To add a page, add it to `docs/src/SUMMARY.md` and to `GUIDE` in `src/cli/init.r
 | `src/files/` | Path mapping, expansion, hashing, the state store, the 3-way classification (`sync.rs`), file operations, sudo access (`privileged.rs`) and symlink adoption (`adopt.rs`). |
 | `src/backend/` | Package, unit and step backends over the `CommandRunner` trait (`runner.rs`). The fake runner for tests is in `testutil.rs`. |
 | `src/backend/units/` | Everything specific to a service manager, picked for each scope: `UnitNaming` and `UnitBackend`, with systemd in `systemd.rs` and launchd in `launchd.rs`. |
+| `src/tokens.rs` | Find the values of the `[tokens]` of the modules, before any command runs. |
 | `src/plan.rs` | Build the plan as pure data. |
 | `src/apply.rs` | Run a plan, then record and save the state. |
 | `src/cli/` | The clap CLI, config lookup and exit codes (`mod.rs`), rendering (`render.rs`), and the `fetch`, `adopt`, `why` and `init` commands. |

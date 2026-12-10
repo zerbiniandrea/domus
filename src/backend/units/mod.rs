@@ -142,6 +142,7 @@ mod tests {
             root: PathBuf::from("/"),
             home: PathBuf::from("/home/u"),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         let fake = FakeRunner::new();
         for scope in [UnitScope::System, UnitScope::User] {

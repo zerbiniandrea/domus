@@ -744,6 +744,7 @@ pub(crate) mod testutil {
                 root: self.root(),
                 home: "/home/test".into(),
                 sudo: "sudo".into(),
+                ..Target::default()
             }
         }
 
@@ -878,6 +879,7 @@ mod tests {
             root: "/".into(),
             home: w.target().home,
             sudo: "sudo".into(),
+            ..Target::default()
         }
     }
 

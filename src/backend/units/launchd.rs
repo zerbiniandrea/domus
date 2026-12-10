@@ -301,6 +301,7 @@ mod tests {
             root: tmp.path().to_path_buf(),
             home: PathBuf::from("/Users/me"),
             sudo: "sudo".into(),
+            ..Target::default()
         };
         for path in [
             "Users/me/Library/LaunchAgents/com.me.agent.plist",
