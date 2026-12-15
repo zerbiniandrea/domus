@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 
-use crate::model::{Module, ModuleName, Source, Target};
+use crate::model::{Module, ModuleName, Profile, Source, Target};
 
 use super::error::BackendError;
 use super::runner::{Cmd, CmdOutput, CommandRunner, checked_interactive, checked_output};
@@ -84,17 +84,17 @@ fn require_program(runner: &dyn CommandRunner, program: &'static str) -> Result<
     }
 }
 
-/// The backend for `source`. `aur_helper` (`aur_helper` in domus.toml) is only used by
-/// the AUR backend, to install.
+/// The backend for `source`, with the settings of `profile` (domus.toml) that it uses to
+/// install: `aur_helper` for the AUR backend.
 pub fn package_backend<'a>(
     source: Source,
     runner: &'a dyn CommandRunner,
     target: &'a Target,
-    aur_helper: Option<&'a str>,
+    profile: &'a Profile,
 ) -> Box<dyn PackageBackend + 'a> {
     match source {
         Source::Pacman => Box::new(Pacman::new(runner, target)),
-        Source::Aur => Box::new(Aur::new(runner, target, aur_helper)),
+        Source::Aur => Box::new(Aur::new(runner, target, profile.aur_helper.as_deref())),
         Source::Flatpak => Box::new(Flatpak::new(runner, target)),
         Source::Apt => Box::new(Apt::new(runner, target)),
         Source::Dnf => Box::new(Dnf::new(runner, target)),
@@ -560,6 +560,14 @@ mod tests {
     use crate::backend::testutil::{FakeRunner, Reply};
     use crate::model::PackageSpec;
 
+    /// A profile with `aur_helper` set to `name`.
+    fn helper(name: &str) -> Profile {
+        Profile {
+            aur_helper: Some(name.into()),
+            ..Profile::default()
+        }
+    }
+
     fn live() -> Target {
         Target {
             root: PathBuf::from("/"),
@@ -682,7 +690,8 @@ mod tests {
     fn aur_installs_with_the_configured_helper() {
         let target = live();
         let fake = FakeRunner::new();
-        let aur = package_backend(Source::Aur, &fake, &target, Some("yay"));
+        let profile = helper("yay");
+        let aur = package_backend(Source::Aur, &fake, &target, &profile);
         aur.install(&names(&["a", "b"])).unwrap();
         assert_eq!(fake.command_lines(), ["yay -S --needed a b"]);
     }
@@ -788,7 +797,8 @@ mod tests {
             "flatpak list --app --columns=application",
             Reply::ok("Application ID\n\napp.zen_browser.zen\ncom.github.tchx84.Flatseal\n\n"),
         );
-        let flatpak = package_backend(Source::Flatpak, &fake, &target, None);
+        let profile = Profile::default();
+        let flatpak = package_backend(Source::Flatpak, &fake, &target, &profile);
         assert_eq!(
             flatpak.installed().unwrap(),
             set(&["app.zen_browser.zen", "com.github.tchx84.Flatseal"])
@@ -815,7 +825,8 @@ mod tests {
             (Source::Cask, "brew"),
         ] {
             let fake = FakeRunner::new().without_program(program);
-            let backend = package_backend(source, &fake, &target, None);
+            let profile = Profile::default();
+            let backend = package_backend(source, &fake, &target, &profile);
             assert_eq!(backend.program(), Some(program));
             assert_eq!(
                 backend.install(&names(&["x"])).unwrap_err().to_string(),
@@ -848,7 +859,8 @@ mod tests {
     fn missing_diffs_against_installed() {
         let target = live();
         let fake = FakeRunner::new().with("pacman -Qq", Reply::ok("git\nvim\n"));
-        let pacman = package_backend(Source::Pacman, &fake, &target, None);
+        let profile = Profile::default();
+        let pacman = package_backend(Source::Pacman, &fake, &target, &profile);
         let missing = pacman.missing(&set(&["htop", "git", "base"])).unwrap();
         assert_eq!(missing, names(&["base", "htop"]));
         assert_eq!(
@@ -869,7 +881,8 @@ mod tests {
             Source::Aur,
             Source::Flatpak,
         ] {
-            let backend = package_backend(source, &fake, &target, Some("paru"));
+            let profile = helper("paru");
+            let backend = package_backend(source, &fake, &target, &profile);
             backend.install(&[]).unwrap();
         }
         assert_eq!(fake.command_lines(), Vec::<String>::new());
@@ -882,7 +895,8 @@ mod tests {
     fn brew_commands() {
         let target = live();
         let fake = FakeRunner::new().with("brew list --formula -1", Reply::ok("git\nripgrep\n\n"));
-        let brew = package_backend(Source::Brew, &fake, &target, None);
+        let profile = Profile::default();
+        let brew = package_backend(Source::Brew, &fake, &target, &profile);
         assert_eq!(
             brew.missing(&set(&["git", "fd", "me/tap/ripgrep"]))
                 .unwrap(),
@@ -902,7 +916,8 @@ mod tests {
     fn cask_commands() {
         let target = live();
         let fake = FakeRunner::new().with("brew list --cask -1", Reply::ok("kitty\n"));
-        let cask = package_backend(Source::Cask, &fake, &target, None);
+        let profile = Profile::default();
+        let cask = package_backend(Source::Cask, &fake, &target, &profile);
         assert_eq!(
             cask.missing(&set(&["kitty", "firefox"])).unwrap(),
             names(&["firefox"])
@@ -925,7 +940,8 @@ mod tests {
                 Reply::exit(1, "", "Error: boom\n"),
             )
             .with("brew install nope", Reply::exit(1, "", ""));
-        let brew = package_backend(Source::Brew, &fake, &target, None);
+        let profile = Profile::default();
+        let brew = package_backend(Source::Brew, &fake, &target, &profile);
         assert_eq!(
             brew.missing(&set(&["git"])).unwrap_err().to_string(),
             "`brew list --formula -1` failed (exit code 1):\nError: boom"
@@ -952,7 +968,8 @@ mod tests {
                  \n",
             ),
         );
-        let apt = package_backend(Source::Apt, &fake, &target, None);
+        let profile = Profile::default();
+        let apt = package_backend(Source::Apt, &fake, &target, &profile);
         assert_eq!(
             apt.installed().unwrap(),
             set(&[
@@ -1017,7 +1034,7 @@ mod tests {
             ..live()
         };
         let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok(""));
-        package_backend(Source::Dnf, &fake, &target, None)
+        package_backend(Source::Dnf, &fake, &target, &Profile::default())
             .install(&names(&["kitty"]))
             .unwrap();
         assert_eq!(fake.command_lines(), ["doas dnf install kitty"]);
@@ -1027,7 +1044,8 @@ mod tests {
     fn dnf_live_commands() {
         let target = live();
         let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok("bash\n\nkernel\nkernel\n"));
-        let dnf = package_backend(Source::Dnf, &fake, &target, None);
+        let profile = Profile::default();
+        let dnf = package_backend(Source::Dnf, &fake, &target, &profile);
         assert_eq!(dnf.installed().unwrap(), set(&["bash", "kernel"]));
         dnf.install(&names(&["kitty", "htop"])).unwrap();
         assert_eq!(
@@ -1059,7 +1077,8 @@ mod tests {
     fn zypper_live_commands() {
         let target = live();
         let fake = FakeRunner::new().with(RPM_QUERY, Reply::ok("bash\nzypper\n"));
-        let zypper = package_backend(Source::Zypper, &fake, &target, None);
+        let profile = Profile::default();
+        let zypper = package_backend(Source::Zypper, &fake, &target, &profile);
         assert_eq!(zypper.installed().unwrap(), set(&["bash", "zypper"]));
         zypper.install(&names(&["kitty", "htop"])).unwrap();
         assert_eq!(

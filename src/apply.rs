@@ -154,8 +154,8 @@ impl Run<'_, '_> {
             p.source,
             p.names.join(" ")
         ))?;
-        let helper = self.ctx.config.profile.aur_helper.as_deref();
-        package_backend(p.source, self.ctx.runner, self.ctx.target, helper)
+        let profile = &self.ctx.config.profile;
+        package_backend(p.source, self.ctx.runner, self.ctx.target, profile)
             .install(&p.names)
             .with_context(|| format!("cannot install {} packages", p.source))?;
         self.applied.packages += p.names.len();

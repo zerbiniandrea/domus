@@ -433,7 +433,7 @@ fn plan_packages(modules: &[&Module], input: &PlanInput<'_>) -> Result<Vec<Packa
             continue;
         }
         let skip = package_skip_reason(source, input.target);
-        let backend = package_backend(source, input.runner, input.target, None);
+        let backend = package_backend(source, input.runner, input.target, &input.config.profile);
         let missing_program = backend
             .program()
             .filter(|program| skip.is_none() && !input.runner.has_program(program));
