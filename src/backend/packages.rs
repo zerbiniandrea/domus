@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 
-use crate::model::{Module, ModuleName, Profile, Source, Target};
+use crate::model::{FlatpakInstallation, Module, ModuleName, Profile, Source, Target};
 
 use super::error::BackendError;
 use super::runner::{Cmd, CmdOutput, CommandRunner, checked_interactive, checked_output};
@@ -85,7 +85,7 @@ fn require_program(runner: &dyn CommandRunner, program: &'static str) -> Result<
 }
 
 /// The backend for `source`, with the settings of `profile` (domus.toml) that it uses to
-/// install: `aur_helper` for the AUR backend.
+/// install: `aur_helper` for the AUR backend, `flatpak` for the flatpak backend.
 pub fn package_backend<'a>(
     source: Source,
     runner: &'a dyn CommandRunner,
@@ -95,7 +95,7 @@ pub fn package_backend<'a>(
     match source {
         Source::Pacman => Box::new(Pacman::new(runner, target)),
         Source::Aur => Box::new(Aur::new(runner, target, profile.aur_helper.as_deref())),
-        Source::Flatpak => Box::new(Flatpak::new(runner, target)),
+        Source::Flatpak => Box::new(Flatpak::new(runner, target, profile.flatpak)),
         Source::Apt => Box::new(Apt::new(runner, target)),
         Source::Dnf => Box::new(Dnf::new(runner, target)),
         Source::Zypper => Box::new(Zypper::new(runner, target)),
@@ -228,20 +228,31 @@ pub fn bootstrap_aur_helper(
     Ok(())
 }
 
-/// Flatpak applications from flathub, installed per user.
+/// Flatpak applications from flathub.
 ///
-/// `flatpak list --app --columns=application` /
-/// `flatpak install --user -y flathub <ids>`. Not supported with a non-`/` root.
+/// `flatpak list --app --columns=application` (apps of every installation, so an app in
+/// the other installation counts as installed) / `flatpak install --system|--user -y
+/// flathub <ids>`. No root command: flatpak asks polkit for a system install. Not
+/// supported with a non-`/` root.
 #[derive(Clone, Copy)]
 pub struct Flatpak<'a> {
     runner: &'a dyn CommandRunner,
     target: &'a Target,
+    installation: FlatpakInstallation,
 }
 
 impl<'a> Flatpak<'a> {
-    /// A flatpak backend operating on `target`.
-    pub fn new(runner: &'a dyn CommandRunner, target: &'a Target) -> Self {
-        Self { runner, target }
+    /// A flatpak backend operating on `target`, installing into `installation`.
+    pub fn new(
+        runner: &'a dyn CommandRunner,
+        target: &'a Target,
+        installation: FlatpakInstallation,
+    ) -> Self {
+        Self {
+            runner,
+            target,
+            installation,
+        }
     }
 
     fn require_live(&self) -> Result<(), BackendError> {
@@ -271,7 +282,7 @@ impl PackageBackend for Flatpak<'_> {
         self.require_live()?;
         require_program(self.runner, FLATPAK)?;
         let cmd = Cmd::new(FLATPAK)
-            .args(["install", "--user", "-y", "flathub"])
+            .args(["install", self.installation.flag(), "-y", "flathub"])
             .args(names);
         checked_interactive(self.runner, &cmd)
     }
@@ -810,10 +821,26 @@ mod tests {
             fake.command_lines(),
             [
                 "flatpak list --app --columns=application",
-                "flatpak install --user -y flathub com.obsproject.Studio org.gimp.GIMP"
+                "flatpak install --system -y flathub com.obsproject.Studio org.gimp.GIMP"
             ]
         );
         assert!(fake.invocations()[1].interactive);
+    }
+
+    #[test]
+    fn flatpak_user_installation() {
+        let target = live();
+        let fake = FakeRunner::new();
+        let profile = Profile {
+            flatpak: FlatpakInstallation::User,
+            ..Profile::default()
+        };
+        let flatpak = package_backend(Source::Flatpak, &fake, &target, &profile);
+        flatpak.install(&names(&["org.gimp.GIMP"])).unwrap();
+        assert_eq!(
+            fake.command_lines(),
+            ["flatpak install --user -y flathub org.gimp.GIMP"]
+        );
     }
 
     #[test]
@@ -840,7 +867,7 @@ mod tests {
     fn flatpak_root_unsupported() {
         let target = chroot();
         let fake = FakeRunner::new();
-        let flatpak = Flatpak::new(&fake, &target);
+        let flatpak = Flatpak::new(&fake, &target, FlatpakInstallation::System);
         let err = flatpak.installed().unwrap_err();
         assert_eq!(
             err.to_string(),

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
-use crate::model::Platform;
+use crate::model::{FlatpakInstallation, Platform};
 
 /// `domus.toml`.
 #[derive(Debug, Deserialize)]
@@ -20,6 +20,8 @@ pub(super) struct RawProfile {
     pub(super) merge: Option<String>,
     #[serde(default)]
     pub(super) commit: bool,
+    #[serde(default)]
+    pub(super) flatpak: FlatpakInstallation,
 }
 
 /// `module.toml`. The keys after `platform` are those a `[platform.<name>]` block also

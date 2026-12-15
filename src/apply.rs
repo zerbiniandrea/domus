@@ -309,7 +309,8 @@ mod tests {
     use crate::backend::{FakeRunner, Reply};
     use crate::files::{FileContent, read_live};
     use crate::model::{
-        ModuleName, PackageSpec, Platform, Source, StepPhase, TrackedPath, UnitScope, UnitSpec,
+        FlatpakInstallation, ModuleName, PackageSpec, Platform, Source, StepPhase, TrackedPath,
+        UnitScope, UnitSpec,
     };
     use crate::plan::testutil::{NoPrivileged, World, launchd_world, step, track_home, unit_file};
     use crate::plan::{PlanInput, build};
@@ -773,7 +774,7 @@ mod tests {
         );
         assert_eq!(lines[3], "makepkg -si");
         assert_eq!(lines[4], "paru -S --needed a");
-        assert_eq!(lines[5], "flatpak install --user -y flathub org.app");
+        assert_eq!(lines[5], "flatpak install --system -y flathub org.app");
         let said: Vec<&str> = o.out.lines().collect();
         assert_eq!(
             said,
@@ -806,7 +807,7 @@ mod tests {
             [
                 "sudo apt-get update",
                 "sudo apt-get install --no-upgrade kitty",
-                "flatpak install --user -y flathub org.app",
+                "flatpak install --system -y flathub org.app",
             ]
         );
         assert_eq!(
@@ -815,6 +816,22 @@ mod tests {
                 "==> installing apt packages: kitty",
                 "==> installing flatpak packages: org.app",
             ]
+        );
+    }
+
+    #[test]
+    fn flatpak_installs_into_the_configured_installation() {
+        let mut w = World::new();
+        w.config.profile.flatpak = FlatpakInstallation::User;
+        w.module("m").packages.push(PackageSpec {
+            name: "org.app".into(),
+            source: Source::Flatpak,
+        });
+        let runner = FakeRunner::new();
+        plan_and_apply_live(&w, &runner).result.unwrap();
+        assert_eq!(
+            interactive_lines(&runner),
+            ["flatpak install --user -y flathub org.app"]
         );
     }
 
@@ -829,7 +846,7 @@ mod tests {
             [
                 "sudo pacman -S --needed p",
                 "yay -S --needed a",
-                "flatpak install --user -y flathub org.app",
+                "flatpak install --system -y flathub org.app",
             ]
         );
     }

@@ -465,6 +465,27 @@ pub struct Module {
     pub tokens: BTreeMap<String, TokenSource>,
 }
 
+/// The Flatpak installation that domus installs apps into: `flatpak` in domus.toml.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FlatpakInstallation {
+    /// Shared by all users, in `/var/lib/flatpak`: the default of flatpak itself.
+    #[default]
+    System,
+    /// For the current user only, in `~/.local/share/flatpak`.
+    User,
+}
+
+impl FlatpakInstallation {
+    /// The `flatpak` option that selects this installation.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::System => "--system",
+            Self::User => "--user",
+        }
+    }
+}
+
 /// The machine profile (`domus.toml`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Profile {
@@ -479,6 +500,8 @@ pub struct Profile {
     pub merge: Option<String>,
     /// Commit the repo copies that `fetch`, `merge` and `adopt` write.
     pub commit: bool,
+    /// The Flatpak installation for flatpak installs.
+    pub flatpak: FlatpakInstallation,
 }
 
 /// Everything loaded from a config directory.

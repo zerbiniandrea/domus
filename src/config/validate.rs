@@ -243,6 +243,7 @@ pub(super) fn profile(file: &Path, raw: RawProfile) -> Result<Profile, ConfigErr
         sudo: command("sudo", raw.sudo, "\"doas\" or \"run0\"")?,
         merge: raw.merge.map(|line| merge_line(&ctx, line)).transpose()?,
         commit: raw.commit,
+        flatpak: raw.flatpak,
     })
 }
 

@@ -3,7 +3,9 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{PackageSpec, Step, StepCommand, UnitFile, UnitScope, UnitSpec};
+use crate::model::{
+    FlatpakInstallation, PackageSpec, Step, StepCommand, UnitFile, UnitScope, UnitSpec,
+};
 
 /// A temp config dir; `files` are `(relative path, contents)`.
 fn tree(files: &[(&str, &str)]) -> TempDir {
@@ -186,7 +188,7 @@ fn profile_unknown_key() {
       |
     2 | modules = []
       | ^^^^^^^
-    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`, `merge`, `commit`
+    unknown field `modules`, expected one of `min_version`, `aur_helper`, `sudo`, `merge`, `commit`, `flatpak`
     ");
 }
 
@@ -222,6 +224,29 @@ fn profile_commit() {
     assert!(load(tmp.path(), Platform::Arch).unwrap().profile.commit);
     let tmp = tree(&[("domus.toml", "")]);
     assert!(!load(tmp.path(), Platform::Arch).unwrap().profile.commit);
+}
+
+#[test]
+fn profile_flatpak() {
+    let tmp = tree(&[("domus.toml", "")]);
+    assert_eq!(
+        load(tmp.path(), Platform::Arch).unwrap().profile.flatpak,
+        FlatpakInstallation::System
+    );
+    let tmp = tree(&[("domus.toml", "flatpak = \"user\"")]);
+    assert_eq!(
+        load(tmp.path(), Platform::Arch).unwrap().profile.flatpak,
+        FlatpakInstallation::User
+    );
+
+    let tmp = tree(&[("domus.toml", "flatpak = \"root\"")]);
+    insta::assert_snapshot!(load_err(&tmp), @r#"
+    invalid [CONFIG]/domus.toml: TOML parse error at line 1, column 11
+      |
+    1 | flatpak = "root"
+      |           ^^^^^^
+    unknown variant `root`, expected `system` or `user`
+    "#);
 }
 
 #[test]

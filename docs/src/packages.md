@@ -20,7 +20,7 @@ domus installs the packages that are missing and never removes a package. The wa
 | `zypper` | opensuse | `rpm -qa` | `sudo zypper install` |
 | `brew` | macos | `brew list --formula` | `brew install` |
 | `cask` | macos | `brew list --cask` | `brew install --cask` |
-| `flatpak` | Linux | `flatpak list --app` | `flatpak install --user -y flathub` |
+| `flatpak` | Linux | `flatpak list --app` | `flatpak install --system -y flathub`, or `--user`: see [Flatpak](#flatpak) |
 
 `sudo` in the table stands for the root command, `sudo` unless [`domus.toml`](concepts.md#domustoml) sets another.
 
@@ -29,6 +29,20 @@ The packages phase installs in this order: the native manager, the AUR helper bu
 A new machine often has no `flatpak` or `brew`. During `apply`, a `prepare` step can install either one, and a native package can install `flatpak`. If the program is not in `PATH`, `plan` cannot list the installed packages. It shows every wanted package of that source as missing, for example `flatpak: app.zen_browser.zen (flatpak not installed yet)`. If the program is still not in `PATH` when `apply` reaches these packages, `apply` stops with an error.
 
 domus reads `PATH` once, when it starts. The Homebrew installer adds `brew` to `PATH` only for new shells. If a `prepare` step installs Homebrew, open a new shell after the first `apply` and run `domus apply` again.
+
+## Flatpak
+
+Flatpak has two installations. The system installation is in `/var/lib/flatpak` and all users share it. The user installation is in `~/.local/share/flatpak` and only you can use it. `flatpak` in `domus.toml` selects the installation for installs:
+
+```toml
+flatpak = "user"
+```
+
+The default is `system`, which is also the default of Flatpak. domus runs `flatpak install --system` or `flatpak install --user`, without the root command. For a system install, Flatpak asks polkit for permission. On Arch Linux, the users of the `wheel` group get it without a password.
+
+The remote `flathub` must exist in the selected installation. A `prepare` step can add it, for example with `flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo`. Some distributions add it to the system installation when you install Flatpak.
+
+`flatpak list --app` lists the apps of both installations. Thus an app in the other installation counts as installed, and domus does not install a second copy.
 
 ## AUR
 
